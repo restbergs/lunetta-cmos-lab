@@ -5,6 +5,7 @@ import vm from 'node:vm';
 
 const appUrl=new URL('../app.js',import.meta.url);
 const appSource=fs.readFileSync(appUrl,'utf8');
+const stylesSource=fs.readFileSync(new URL('../styles.css',import.meta.url),'utf8');
 const modelStart=appSource.indexOf('const counter4017Runtime');
 const modelEnd=appSource.indexOf('function escapeHtml');
 
@@ -358,4 +359,12 @@ test('Shift ajusta el rango LFO en pasos finos de 0,01 Hz',()=>{
   assert.equal(knobs.knobDragDelta(lfoKnob,1,true),.01);
   assert.equal(knobs.knobWheelDelta(lfoKnob,100,true),-.01);
   assert.equal(knobs.fineAdjustedValue(lfoKnob,.146,true),.15);
+});
+
+test('El SVG de cables conserva coordenadas 1:1 dentro del canvas desplazable',()=>{
+  const rule=stylesSource.match(/\.cables\{([^}]*)\}/)?.[1]||'';
+  assert.ok(rule.includes('top:0')&&rule.includes('left:0'));
+  assert.ok(!rule.includes('width:100%'),'CSS no debe comprimir el ancho total del SVG al viewport');
+  assert.ok(!rule.includes('height:100%'),'CSS no debe comprimir la altura total del SVG al viewport');
+  assert.ok(appSource.includes("svg.setAttribute('width',w);svg.setAttribute('height',h)"),'drawCables debe dimensionar el SVG con todo el contenido desplazable');
 });

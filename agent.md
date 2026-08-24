@@ -294,6 +294,8 @@ El analizador mantiene una captura rodante de 600 ms a 1200 muestras por segundo
 - `QUITAR TODOS LOS CABLES`: vacía el patch en una sola acción.
 - `Ctrl+Z` / `Cmd+Z`: restaura el último cambio.
 
+El SVG `#cables` debe conservar una escala 1:1 con el contenido desplazable de `#workspace`: `drawCables()` le asigna `width`, `height` y `viewBox` desde `scrollWidth` / `scrollHeight`. No volver a forzar `width:100%` o `height:100%` en `.cables`, porque comprime el SVG al viewport y separa los paths de sus jacks cuando el canvas tiene scroll propio.
+
 Si una salida Q gatea el mismo oscilador 4093 que, directa o indirectamente, genera el clock de ese 4017, la interfaz advierte sobre la realimentación. Ese circuito puede detener realmente el contador al cerrar su propia fuente de clock; debe usarse otro canal/oscilador para clockearlo.
 
 El hit-area de un cable se recorta cerca de ambos extremos para no bloquear los jacks.
@@ -352,6 +354,7 @@ Las pruebas importan directamente la sección del modelo de señales de `app.js`
 - mezcla bipolar del Audio Mixer;
 - selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
+- geometría 1:1 del SVG de cables dentro del canvas desplazable.
 
 ## Checklist visual y de interacción
 
