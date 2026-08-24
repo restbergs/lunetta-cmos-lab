@@ -1,6 +1,6 @@
 const state = {
   masterLevel:.58,audio:false,simulationPaused:false,pausedSimulationTime:0,
-  selected:null,userCables:[],selectedCable:null,scopeTarget:'silence',templateName:null,
+  selected:null,userCables:[],selectedCable:null,scopeTarget:'silence',scopeTargets:[],templateName:null,
   ctx:null,processor:null,audioTimeOffset:0
 };
 
@@ -8,7 +8,7 @@ const wireColors=['#e65c44','#2f92c9','#7ba64e','#ad65b6','#e5a738','#4fa69b','#
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const patchControlKeys=['masterLevel'];
 const undoStack=[];
-const templateStorageKey='lunetta-custom-templates-v5';
+const templateStorageKey='lunetta-custom-templates-v6';
 const moduleCatalog={
   '4051':{label:'CD4051 · MUX/DEMUX 8:1',shortLabel:'4051',defaults:{}},
   logic:{label:'FIXED LOGIC',shortLabel:'LOGIC',defaults:{}},
@@ -72,7 +72,7 @@ function resetBuilder(){restoreBuilder(initialBuilder);}
 
 function patchSnapshot(label){
   return {
-    label,scopeTarget:state.scopeTarget,templateName:state.templateName,
+    label,scopeTarget:state.scopeTarget,scopeTargets:[...state.scopeTargets],templateName:state.templateName,
     userCables:state.userCables.map(c=>[...c]),controls:Object.fromEntries(patchControlKeys.map(key=>[key,state[key]])),builder:builderSnapshot()
   };
 }
@@ -85,8 +85,8 @@ function pushHistory(label){ undoStack.push(patchSnapshot(label)); if(undoStack.
 function undo(){
   const snapshot=undoStack.pop();
   if(!snapshot){announce('No hay cambios para deshacer.');return;}
-  state.scopeTarget=snapshot.scopeTarget||'silence';state.templateName=snapshot.templateName||null;state.userCables=snapshot.userCables.map(c=>[...c]);
-  Object.assign(state,snapshot.controls);restoreBuilder(snapshot.builder||builderSnapshot());reset4017Runtime();clearSelection(); clearCableSelection(); clearCablePreview();
+  state.scopeTarget=snapshot.scopeTarget||'silence';state.scopeTargets=normalizeScopeTargets(snapshot.scopeTargets||[state.scopeTarget]);state.templateName=snapshot.templateName||null;state.userCables=snapshot.userCables.map(c=>[...c]);
+  Object.assign(state,snapshot.controls);restoreBuilder(snapshot.builder||builderSnapshot());resetSignalRuntime();resetLogicAnalyzer();clearSelection(); clearCableSelection(); clearCablePreview();
   $('#patchTitle').textContent=state.templateName?`Template · ${state.templateName}`:'Laboratorio vacío';
   updateScopeLabel();
   syncControls(); drawCables(); updateUndoButton(); announce(`Deshacer: ${snapshot.label}.`);
@@ -97,13 +97,19 @@ function allCables(){
 }
 function connectionFor(input){return [...state.userCables].reverse().find(c=>c[1]===input)?.[0]||null;}
 const counter4017Runtime=new Map();
+const counter4040Runtime=new Map();
+const oscillatorRuntime=new Map();
 const momentaryButtonRuntime=new Set();
+const SIGNAL_Z='Z';
 const maxSignalDepth=32;
 const divider4040PortPattern=/^q(?:10|[1-9])$/;
 const logicGateTypes=new Set(['and','or','not','nand','xor']);
 const cvMixSampleCache=new Map();
 const visualOutputFrames=[];
 let signalEvaluationContext='visual';
+function isHighImpedance(value){return value===SIGNAL_Z;}
+function signalNumber(value,fallback=0){return isHighImpedance(value)||!Number.isFinite(Number(value))?fallback:Number(value);}
+function logicLevel(value,fallback=false){return isHighImpedance(value)?fallback:signalNumber(value,fallback?1:0)>.5;}
 function setMomentaryButton(port,pressed){pressed?momentaryButtonRuntime.add(port):momentaryButtonRuntime.delete(port);}
 function clearMomentaryButtonRuntime(moduleId=null){
   if(!moduleId){momentaryButtonRuntime.clear();return;}
@@ -118,6 +124,20 @@ function reset4017Runtime(context=null){
   if(context===null){counter4017Runtime.clear();return;}
   for(const key of counter4017Runtime.keys())if(key.startsWith(`${context}:`))counter4017Runtime.delete(key);
 }
+function resetRuntimeMap(runtimeMap,context=null){
+  if(context===null){runtimeMap.clear();return;}
+  for(const key of runtimeMap.keys())if(key.startsWith(`${context}:`))runtimeMap.delete(key);
+}
+function resetSignalRuntime(context=null){
+  reset4017Runtime(context);resetRuntimeMap(counter4040Runtime,context);resetRuntimeMap(oscillatorRuntime,context);cvMixSampleCache.clear();
+}
+function syncRuntimeMap(runtimeMap,sourceContext,targetContext){
+  resetRuntimeMap(runtimeMap,targetContext);
+  for(const [key,runtime] of runtimeMap.entries()){
+    if(!key.startsWith(`${sourceContext}:`)||runtime.updating)continue;
+    const id=key.slice(sourceContext.length+1);runtimeMap.set(`${targetContext}:${id}`,{...runtime,updating:false});
+  }
+}
 function sync4017Runtime(sourceContext,targetContext){
   reset4017Runtime(targetContext);
   for(const [key,runtime] of counter4017Runtime.entries()){
@@ -125,6 +145,55 @@ function sync4017Runtime(sourceContext,targetContext){
     const counterId=key.slice(sourceContext.length+1);
     counter4017Runtime.set(`${targetContext}:${counterId}`,{...runtime,updating:false});
   }
+}
+function syncSignalRuntime(sourceContext,targetContext){
+  sync4017Runtime(sourceContext,targetContext);syncRuntimeMap(counter4040Runtime,sourceContext,targetContext);syncRuntimeMap(oscillatorRuntime,sourceContext,targetContext);
+}
+function normalizedPhase(value){let phase=value%1;phase=Math.round(phase*1e12)/1e12;if(phase<0)phase+=1;if(phase>=1)phase=0;return phase;}
+function oscillatorSquare(oscillatorId,t,frequency,duty=.5,{running=true,offValue=0}={}){
+  const key=`${signalEvaluationContext}:${oscillatorId}`,safeFrequency=Math.max(0,Number(frequency)||0);
+  let runtime=oscillatorRuntime.get(key);
+  if(!runtime||t<runtime.lastTime){runtime={phase:running?normalizedPhase(t*safeFrequency):0,anchorTime:t,lastTime:t,frequency:safeFrequency,running};oscillatorRuntime.set(key,runtime);}
+  else{
+    if(runtime.frequency!==safeFrequency||runtime.running!==running){
+      if(runtime.running)runtime.phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*runtime.frequency);
+      runtime.anchorTime=t;runtime.frequency=safeFrequency;runtime.running=running;
+    }
+    runtime.lastTime=t;
+  }
+  if(!running)return offValue;
+  const phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*safeFrequency);
+  return safeFrequency>0&&phase<duty?1:0;
+}
+function counter4040State(counterId,t,depth=0){
+  const key=`${signalEvaluationContext}:${counterId}`;
+  let runtime=counter4040Runtime.get(key);
+  if(runtime?.updating||runtime?.initialized&&runtime.time===t)return runtime;
+  const clockSource=connectionFor(`${counterId}.clock`),signature=clockSource||'LOW';
+  if(!runtime){runtime={count:0,lastClock:false,time:t,signature,initialized:false,updating:false};counter4040Runtime.set(key,runtime);}
+  else if(t<runtime.time){runtime={count:0,lastClock:false,time:t,signature,initialized:false,updating:false};counter4040Runtime.set(key,runtime);}
+  if(runtime.signature!==signature){runtime={count:0,lastClock:false,time:t,signature,initialized:false,updating:false};counter4040Runtime.set(key,runtime);}
+  runtime.updating=true;
+  try{
+    const sample=sampleTime=>{
+      const clock=clockSource?logicLevel(signal(clockSource,sampleTime,depth+1)):false;
+      if(runtime.initialized&&!runtime.lastClock&&clock)runtime.count=(runtime.count+1)%4096;
+      runtime.lastClock=clock;runtime.time=sampleTime;runtime.initialized=true;
+    };
+    advanceEdgeRuntime(runtime,t,clockSource,sample,depth+1);
+  }finally{runtime.updating=false;}
+  return runtime;
+}
+function advanceEdgeRuntime(runtime,t,clockSource,sample,depth=0){
+  if(!runtime.initialized||t<=runtime.time){sample(t);return;}
+  if(t-runtime.time<=1/28800){sample(t);return;}
+  const clockFrequency=Math.min(3600,Math.max(0,freqOfOutput(clockSource,depth+1)));
+  const maxInterval=clockFrequency?1/(clockFrequency*10):t-runtime.time;
+  const intervals=Math.min(8192,Math.max(1,Math.ceil((t-runtime.time)/Math.max(1/28800,maxInterval))));
+  const from=t-runtime.time>maxInterval*8192?t-maxInterval*8192:runtime.time;
+  if(from>runtime.time){runtime.time=from;runtime.lastClock=clockSource?logicLevel(signal(clockSource,from,depth+1)):false;}
+  const start=runtime.time;
+  for(let index=1;index<=intervals;index++)sample(start+(t-start)*index/intervals);
 }
 function counter4017State(counterId,t,depth=0){
   const key=`${signalEvaluationContext}:${counterId}`;
@@ -147,24 +216,14 @@ function counter4017State(counterId,t,depth=0){
   runtime.updating=true;
   try{
     const sample=sampleTime=>{
-      const clock=clockSource?signal(clockSource,sampleTime,depth+1)>.5:false;
-      const reset=resetSource?signal(resetSource,sampleTime,depth+1)>.5:false;
-      const clockInhibit=clockEnableSource?signal(clockEnableSource,sampleTime,depth+1)>.5:false;
+      const clock=clockSource?logicLevel(signal(clockSource,sampleTime,depth+1)):false;
+      const reset=resetSource?logicLevel(signal(resetSource,sampleTime,depth+1)):false;
+      const clockInhibit=clockEnableSource?logicLevel(signal(clockEnableSource,sampleTime,depth+1)):false;
       if(reset)runtime.step=0;
       else if(runtime.initialized&&!runtime.lastClock&&clock&&!clockInhibit)runtime.step=(runtime.step+1)%10;
       runtime.lastClock=clock;runtime.time=sampleTime;runtime.initialized=true;
     };
-    if(!runtime.initialized||t<=runtime.time)sample(t);
-    else if(t-runtime.time<=1/14400)sample(t);
-    else{
-      const clockFrequency=Math.min(1800,Math.max(0,freqOfOutput(clockSource,depth+1)));
-      const maxInterval=clockFrequency?1/(clockFrequency*8):t-runtime.time;
-      const intervals=Math.min(2048,Math.max(1,Math.ceil((t-runtime.time)/Math.max(1/14400,maxInterval))));
-      const from=t-runtime.time>maxInterval*2048?t-maxInterval*2048:runtime.time;
-      if(from>runtime.time){runtime.time=from;runtime.lastClock=clockSource?signal(clockSource,from,depth+1)>.5:false;}
-      const start=runtime.time;
-      for(let index=1;index<=intervals;index++)sample(start+(t-start)*index/intervals);
-    }
+    advanceEdgeRuntime(runtime,t,clockSource,sample,depth+1);
   }finally{runtime.updating=false;}
   return runtime;
 }
@@ -180,11 +239,16 @@ function dynamicPortInfo(id){
 }
 function dynamicInput(module,port,t,depth=0,defaultValue=0){
   const source=connectionFor(`${module.id}.${port}`);
-  return source?signal(source,t,depth+1):defaultValue;
+  const value=source?signal(source,t,depth+1):SIGNAL_Z;
+  return isHighImpedance(value)?defaultValue:value;
+}
+function dynamicInputSignal(module,port,t,depth=0){
+  const source=connectionFor(`${module.id}.${port}`);
+  return source?signal(source,t,depth+1):SIGNAL_Z;
 }
 function selected4051Channel(module,t,depth=0){
-  if(dynamicInput(module,'inhibit',t,depth))return -1;
-  return (dynamicInput(module,'selectA',t,depth)?1:0)+(dynamicInput(module,'selectB',t,depth)?2:0)+(dynamicInput(module,'selectC',t,depth)?4:0);
+  if(logicLevel(dynamicInput(module,'inhibit',t,depth)))return -1;
+  return (logicLevel(dynamicInput(module,'selectA',t,depth))?1:0)+(logicLevel(dynamicInput(module,'selectB',t,depth))?2:0)+(logicLevel(dynamicInput(module,'selectC',t,depth))?4:0);
 }
 function dynamicFrequency(info,depth=0){
   const {module,port}=info;
@@ -216,7 +280,7 @@ function dynamicCvMixSignal(module,t,depth=0){
   let sum=0,totalGain=0;
   for(let i=1;i<=8;i++){
     const source=connectionFor(`${module.id}.in${i}`),gain=module.params[`gain${i}`];
-    if(source){sum+=controlValue(source,t,depth+1)*gain;totalGain+=gain;}
+    if(source){const value=signal(source,t,depth+1);if(!isHighImpedance(value)){sum+=Math.max(0,Math.min(1,signalNumber(value)))*gain;totalGain+=gain;}}
   }
   const value=totalGain?Math.min(1,sum/Math.max(1,totalGain)):0;cvMixSampleCache.set(cacheKey,{time:t,value});return value;
 }
@@ -225,7 +289,7 @@ function dynamicAudioMixSignal(module,t,depth=0){
   let sum=0,norm=0;
   for(let i=1;i<=6;i++){
     const source=connectionFor(`${module.id}.in${i}`),gain=module.params[`gain${i}`];
-    if(source){sum+=bipolarSourceSignal(source,t,depth+1)*gain;norm+=gain;}
+    if(source){const value=signal(source,t,depth+1);if(!isHighImpedance(value)){sum+=bipolarSourceSignal(source,t,depth+1)*gain;norm+=gain;}}
   }
   return norm?Math.tanh(sum/Math.max(.7,norm*.72)):0;
 }
@@ -242,32 +306,32 @@ function dynamicSignal(info,t,depth=0){
     return dynamicInput(module,`in${channel}`,t,depth)*module.params[`gain${channel}`];
   }
   if(logicGateTypes.has(module.type)&&port==='out'){
-    const a=dynamicInput(module,module.type==='not'?'in':'a',t,depth)>.5;
+    const a=logicLevel(dynamicInput(module,module.type==='not'?'in':'a',t,depth));
     if(module.type==='not')return a?0:1;
-    const b=dynamicInput(module,'b',t,depth)>.5;
+    const b=logicLevel(dynamicInput(module,'b',t,depth));
     if(module.type==='and')return a&&b?1:0;
     if(module.type==='or')return a||b?1:0;
     if(module.type==='nand')return a&&b?0:1;
     return a!==b?1:0;
   }
-  if(module.type==='clock'&&port==='out')return ((t*module.params.freq)%1)<module.params.shape?1:0;
+  if(module.type==='clock'&&port==='out')return oscillatorSquare(`${module.id}.out`,t,module.params.freq,module.params.shape);
   if(module.type==='4040'&&divider4040PortPattern.test(port)){
-    const frequency=dynamicFrequency(info,depth+1);return frequency>0&&((t*frequency)%1)<.5?1:0;
+    const runtime=counter4040State(module.id,t,depth+1),bit=+port.slice(1)-1;return runtime.count>>bit&1;
   }
   if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))return counter4017Output(module.id,port,t,depth+1);
   if(module.type==='4093'&&/^osc[A-D]$/.test(port)){
-    const channel=port.at(-1),gateSource=connectionFor(`${module.id}.gate${channel}`),gate=gateSource?signal(gateSource,t,depth+1):1;
+    const channel=port.at(-1),gateSource=connectionFor(`${module.id}.gate${channel}`),gate=gateSource?logicLevel(signal(gateSource,t,depth+1)):true;
     const cvSource=connectionFor(`${module.id}.cv${channel}`),scale=cvSource ? .25+controlValue(cvSource,t,depth+1)*1.75 : 1;
-    return gate&&((t*module.params[port]*scale)%1)<.5?1:0;
+    return oscillatorSquare(`${module.id}.${port}`,t,module.params[port]*scale,.5,{running:gate,offValue:1});
   }
   if(module.type==='40106'&&/^osc[1-6]$/.test(port)){
     const channel=port.slice(3),cvSource=connectionFor(`${module.id}.cv${channel}`),scale=cvSource ? .25+controlValue(cvSource,t,depth+1)*1.75 : 1;
-    return ((t*module.params[port]*scale)%1)<.5?1:0;
+    return oscillatorSquare(`${module.id}.${port}`,t,module.params[port]*scale);
   }
   if(module.type==='4051'&&(port==='commonOut'||/^ch[0-7]Out$/.test(port))){
-    const selected=selected4051Channel(module,t,depth);if(selected<0)return 0;
-    if(port==='commonOut')return dynamicInput(module,`ch${selected}In`,t,depth);
-    return +port.slice(2,3)===selected?dynamicInput(module,'commonIn',t,depth):0;
+    const selected=selected4051Channel(module,t,depth);if(selected<0)return SIGNAL_Z;
+    if(port==='commonOut')return dynamicInputSignal(module,`ch${selected}In`,t,depth);
+    return +port.slice(2,3)===selected?dynamicInputSignal(module,'commonIn',t,depth):SIGNAL_Z;
   }
   if(module.type==='cvMixer'&&port==='out')return dynamicCvMixSignal(module,t,depth+1);
   if(module.type==='audioMixer'&&port==='out')return dynamicAudioMixSignal(module,t,depth+1);
@@ -282,14 +346,15 @@ function signal(id,t,depth=0){
   if(depth>maxSignalDepth||!id||id==='silence')return 0;
   const dynamic=dynamicPortInfo(id);return dynamic?dynamicSignal(dynamic,t,depth+1):0;
 }
-function controlValue(id,t,depth=0){ return Math.max(0,Math.min(1,signal(id,t,depth+1))); }
+function controlValue(id,t,depth=0){ return Math.max(0,Math.min(1,signalNumber(signal(id,t,depth+1)))); }
 function bipolarSourceSignal(id,t,depth=0){
   const value=signal(id,t,depth+1),dynamic=dynamicPortInfo(id);
+  if(isHighImpedance(value))return 0;
   if(dynamic?.module.type==='attenuator'&&/^out[1-4]$/.test(dynamic.port)){
     const channel=dynamic.port.slice(3),source=connectionFor(`${dynamic.module.id}.in${channel}`);
     return source?bipolarSourceSignal(source,t,depth+1)*dynamic.module.params[`gain${channel}`]:0;
   }
-  return dynamic?.module.type==='audioMixer'&&dynamic.port==='out'?value:value*2-1;
+  return dynamic?.module.type==='audioMixer'&&dynamic.port==='out'?signalNumber(value):signalNumber(value)*2-1;
 }
 
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));}
@@ -425,7 +490,7 @@ function removeModule(moduleId){
   const prefix=`${moduleId}.`;builder.modules=builder.modules.filter(item=>item.id!==moduleId);
   state.userCables=state.userCables.filter(([from,to])=>!from.startsWith(prefix)&&!to.startsWith(prefix));
   clearMomentaryButtonRuntime(moduleId);
-  if(String(state.scopeTarget).startsWith(prefix))setDefaultScopeTarget();
+  state.scopeTargets=state.scopeTargets.filter(port=>!port.startsWith(prefix));state.scopeTarget=state.scopeTargets.at(-1)||'silence';resetLogicAnalyzer();updateScopeLabel();
   renderBuilder();announce(`${moduleCatalog[module.type].label} quitado junto con sus cables.`);
 }
 function toggleButtonPull(moduleId){
@@ -443,20 +508,30 @@ function defaultAudioPort(){
   const dynamicMixer=builder.modules.find(module=>module.type==='audioMixer');
   return dynamicMixer?`${dynamicMixer.id}.out`:null;
 }
-function defaultScopeTarget(){
-  const audioPort=defaultAudioPort();if(audioPort)return audioPort;
-  const dynamicClock=builder.modules.find(module=>module.type==='clock');
-  return dynamicClock?`${dynamicClock.id}.out`:'silence';
+const maxScopeTargets=6;
+const scopeTraceColors=['#9de9b4','#ffd166','#6ec7ff','#ff8fa3','#c8a8ff','#ffad66'];
+function normalizeScopeTargets(targets){return [...new Set((targets||[]).filter(port=>port&&port!=='silence'))].slice(-maxScopeTargets);}
+function updateScopeLabel(){
+  state.scopeTargets=normalizeScopeTargets(state.scopeTargets);state.scopeTarget=state.scopeTargets.at(-1)||'silence';
+  $('#scopeLabel').textContent=state.scopeTargets.length?`${state.scopeTargets.length}/${maxScopeTargets} SEÑALES`:'SIN SEÑAL';renderScopeLegend();
 }
-function updateScopeLabel(){$('#scopeLabel').textContent=state.scopeTarget==='silence'?'SIN SEÑAL':state.scopeTarget.toUpperCase();}
-function setDefaultScopeTarget(){state.scopeTarget=defaultScopeTarget();updateScopeLabel();}
+function watchScopeTarget(port){
+  if(!port||port==='silence')return;
+  const previous=state.scopeTargets.join('|');state.scopeTargets=state.scopeTargets.filter(target=>target!==port);state.scopeTargets.push(port);
+  if(state.scopeTargets.length>maxScopeTargets)state.scopeTargets.shift();state.scopeTarget=port;
+  if(previous!==state.scopeTargets.join('|'))resetLogicAnalyzer();updateScopeLabel();
+}
+function removeScopeTarget(port){
+  state.scopeTargets=state.scopeTargets.filter(target=>target!==port);state.scopeTarget=state.scopeTargets.at(-1)||'silence';resetLogicAnalyzer();updateScopeLabel();
+}
+function clearScopeTargets(){state.scopeTargets=[];state.scopeTarget='silence';resetLogicAnalyzer();updateScopeLabel();announce('Analizador lógico vacío.');}
 function removeBoard(boardId){
   const board=builder.boards.find(item=>item.id===boardId);if(!board||!confirm(`¿Quitar ${board.name} y todos sus módulos?`))return;
   pushHistory(`quitar ${board.name}`);const moduleIds=new Set(builder.modules.filter(module=>module.boardId===boardId).map(module=>module.id));
   moduleIds.forEach(clearMomentaryButtonRuntime);
   builder.boards=builder.boards.filter(item=>item.id!==boardId);builder.modules=builder.modules.filter(module=>module.boardId!==boardId);
   const belongs=port=>moduleIds.has(String(port).split('.')[0]);state.userCables=state.userCables.filter(([from,to])=>!belongs(from)&&!belongs(to));
-  if(belongs(state.scopeTarget))setDefaultScopeTarget();
+  state.scopeTargets=state.scopeTargets.filter(port=>!belongs(port));state.scopeTarget=state.scopeTargets.at(-1)||'silence';resetLogicAnalyzer();updateScopeLabel();
   builder.activeBoard=builder.boards[0]?.id||null;renderBuilder();announce(`${board.name} quitada.`);
 }
 
@@ -476,7 +551,7 @@ function renderTemplateOptions(selected=''){
   if(selected&&templates.some(template=>template.name===selected))select.value=selected;
   const hasTemplates=templates.length>0;select.disabled=!hasTemplates;$('#loadTemplateBtn').disabled=!hasTemplates;$('#deleteTemplateBtn').disabled=!hasTemplates;resetTemplateDeleteConfirmation();
 }
-function currentTemplate(name){return {version:5,name,updatedAt:new Date().toISOString(),scopeTarget:state.scopeTarget,userCables:cloneData(state.userCables),controls:Object.fromEntries(patchControlKeys.map(key=>[key,state[key]])),builder:builderSnapshot()};}
+function currentTemplate(name){return {version:6,name,updatedAt:new Date().toISOString(),scopeTarget:state.scopeTarget,scopeTargets:[...state.scopeTargets],userCables:cloneData(state.userCables),controls:Object.fromEntries(patchControlKeys.map(key=>[key,state[key]])),builder:builderSnapshot()};}
 function saveTemplate(){
   const input=$('#templateName'),name=input.value.trim();if(!name){announce('Escribí un nombre para guardar el template.');input.focus();return;}
   const templates=readTemplates(),existing=templates.findIndex(template=>template.name===name);
@@ -486,9 +561,9 @@ function saveTemplate(){
 function loadTemplate(){
   resetTemplateDeleteConfirmation();
   const name=$('#templateSelect').value,template=readTemplates().find(item=>item.name===name);if(!template)return;
-  pushHistory(`cargar template ${name}`);state.templateName=name;state.scopeTarget=template.scopeTarget||'silence';
+  pushHistory(`cargar template ${name}`);state.templateName=name;state.scopeTarget=template.scopeTarget||'silence';state.scopeTargets=normalizeScopeTargets(template.scopeTargets||[state.scopeTarget]);
   state.userCables=cloneData(template.userCables||[]);Object.assign(state,template.controls||{});restoreBuilder(template.builder||initialBuilder);
-  if(!portCenter(state.scopeTarget))state.scopeTarget=defaultScopeTarget();resetSimulation({announceResult:false});clearSelection();clearCableSelection();$('#patchTitle').textContent=`Template · ${name}`;updateScopeLabel();syncControls();drawCables();announce(`Template “${name}” cargado y simulación sincronizada.`);
+  state.scopeTargets=state.scopeTargets.filter(port=>portCenter(port));state.scopeTarget=state.scopeTargets.at(-1)||'silence';resetSimulation({announceResult:false});clearSelection();clearCableSelection();$('#patchTitle').textContent=`Template · ${name}`;updateScopeLabel();syncControls();drawCables();announce(`Template “${name}” cargado y simulación sincronizada.`);
 }
 function deleteTemplate(){
   const name=$('#templateSelect').value,templates=readTemplates();
@@ -505,12 +580,12 @@ function deleteTemplate(){
 }
 
 function audioBusSignal(t){
-  const port=defaultAudioPort();return port?signal(port,t):0;
+  const port=defaultAudioPort();return port?signalNumber(signal(port,t)):0;
 }
 function alignAudioTimeline(){
   if(!state.ctx)return;
   state.audioTimeOffset=simulationTime()-state.ctx.currentTime;
-  sync4017Runtime('visual','audio');visualOutputFrames.length=0;
+  syncSignalRuntime('visual','audio');visualOutputFrames.length=0;
 }
 function updateSimulationTransport(){
   $('#pauseSimBtn').disabled=state.simulationPaused;$('#continueSimBtn').disabled=!state.simulationPaused;
@@ -527,7 +602,7 @@ function continueSimulation(){
   simulationEpoch=performance.now()/1000-state.pausedSimulationTime;state.simulationPaused=false;alignAudioTimeline();updateSimulationTransport();announce('Simulación reanudada desde el mismo instante.');
 }
 function resetSimulation({announceResult=true}={}){
-  simulationEpoch=performance.now()/1000;state.pausedSimulationTime=0;reset4017Runtime();clearMomentaryButtonRuntime();releaseMomentaryControls();cvMixSampleCache.clear();visualOutputFrames.length=0;alignAudioTimeline();updateSimulationTransport();
+  simulationEpoch=performance.now()/1000;state.pausedSimulationTime=0;resetSignalRuntime();resetLogicAnalyzer();clearMomentaryButtonRuntime();releaseMomentaryControls();visualOutputFrames.length=0;alignAudioTimeline();updateSimulationTransport();
   if(announceResult)announce(`Simulación reiniciada en fase cero${state.simulationPaused?' y mantenida en pausa':''}.`);
 }
 function startAudio(){
@@ -624,9 +699,9 @@ function drawCablePreview(from,point){
 function clearCablePreview(){ $('#cablePreview')?.remove(); $$('.jack.drop-target').forEach(j=>j.classList.remove('drop-target')); }
 function clearSelection(){ state.selected=null; $$('.jack.selected').forEach(j=>j.classList.remove('selected')); }
 function selectOutput(port){
-  clearSelection(); clearCableSelection(); state.selected=port; state.scopeTarget=port;
+  clearSelection(); clearCableSelection(); state.selected=port; watchScopeTarget(port);
   const jack=document.querySelector(`[data-port="${port}"]`); jack?.classList.add('selected');
-  $('#scopeLabel').textContent=port.toUpperCase(); announce(`${port} seleccionado. Elegí o arrastrá hasta una entrada.`);
+  announce(`${port} seleccionado y agregado al analizador. Elegí o arrastrá hasta una entrada.`);
 }
 function outputDependsOn(outputId,targetId,visited=new Set()){
   if(!outputId)return false;
@@ -666,7 +741,7 @@ function inputAtPoint(clientX,clientY){
 
 function resetLab({record=true}={}){
   if(record)pushHistory('reiniciar laboratorio');
-  state.templateName=null;state.userCables=[];resetBuilder();state.scopeTarget='silence';clearSelection();clearCableSelection();resetSimulation({announceResult:false});$('#patchTitle').textContent='Laboratorio vacío';updateScopeLabel();
+  state.templateName=null;state.userCables=[];resetBuilder();state.scopeTarget='silence';state.scopeTargets=[];clearSelection();clearCableSelection();resetSimulation({announceResult:false});$('#patchTitle').textContent='Laboratorio vacío';updateScopeLabel();
   syncControls(); drawCables();
   announce('Laboratorio reiniciado: cuatro placas vacías y simulación en fase cero.');
 }
@@ -749,6 +824,8 @@ $('#pauseSimBtn').addEventListener('click',pauseSimulation);$('#continueSimBtn')
 $('#resetBtn').addEventListener('click',()=>resetLab());
 $('#undoBtn').addEventListener('click',undo);
 $('#clearAllBtn').addEventListener('click',()=>{const count=state.userCables.length;if(count)pushHistory('quitar todos los cables');state.userCables=[];clearSelection();clearCableSelection();clearCablePreview();drawCables();announce(count?`${count} cable${count===1?'':'s'} quitado${count===1?'':'s'} del patch. Ctrl+Z puede restaurarlo${count===1?'':'s'}.`:'El patch ya está sin cables.')});
+$('#clearScopeBtn').addEventListener('click',clearScopeTargets);
+$('#scopeTraces').addEventListener('click',event=>{const button=event.target.closest('[data-remove-scope]');if(button)removeScopeTarget(button.dataset.removeScope);});
 $('#addBoardBtn').addEventListener('click',addBoard);
 $('#builderBoardSelect').addEventListener('change',event=>selectBoard(event.target.value));
 $('#saveTemplateBtn').addEventListener('click',saveTemplate);$('#loadTemplateBtn').addEventListener('click',loadTemplate);$('#deleteTemplateBtn').addEventListener('click',deleteTemplate);
@@ -811,6 +888,60 @@ window.addEventListener('keydown',e=>{
 });
 
 const scope=$('#scope'), sctx=scope.getContext('2d');
+const logicAnalyzerHistory=[];
+const logicAnalyzerWindow=.6;
+const logicAnalyzerSampleRate=1200;
+let logicAnalyzerLastTime=null,logicAnalyzerTargetSignature='';
+function resetLogicAnalyzer(){
+  logicAnalyzerHistory.length=0;logicAnalyzerLastTime=null;logicAnalyzerTargetSignature='';resetSignalRuntime('analyzer');
+}
+function renderScopeLegend(){
+  const host=$('#scopeTraces'),clearButton=$('#clearScopeBtn');if(!host||!clearButton)return;
+  host.innerHTML=state.scopeTargets.map((port,index)=>`<div class="scope-trace" style="--trace-color:${scopeTraceColors[index]}" title="${escapeHtml(port)}"><span>${escapeHtml(port.toUpperCase())}</span><button type="button" data-remove-scope="${escapeHtml(port)}" aria-label="Dejar de observar ${escapeHtml(port)}">×</button></div>`).join('');
+  clearButton.disabled=!state.scopeTargets.length;
+}
+function analyzerDisplayValue(port,value){
+  if(isHighImpedance(value))return .5;
+  const dynamic=dynamicPortInfo(port),number=signalNumber(value);
+  return dynamic?.module.type==='audioMixer'&&dynamic.port==='out'?Math.max(0,Math.min(1,(number+1)/2)):Math.max(0,Math.min(1,number));
+}
+function updateLogicAnalyzer(now){
+  const signature=state.scopeTargets.join('|');
+  if(!signature){logicAnalyzerHistory.length=0;logicAnalyzerLastTime=now;logicAnalyzerTargetSignature='';return;}
+  if(signature!==logicAnalyzerTargetSignature||logicAnalyzerLastTime===null||now<logicAnalyzerLastTime||now-logicAnalyzerLastTime>1){
+    resetLogicAnalyzer();logicAnalyzerTargetSignature=signature;syncSignalRuntime('visual','analyzer');logicAnalyzerLastTime=now;
+  }
+  const step=1/logicAnalyzerSampleRate,sampleTimes=[];
+  if(!logicAnalyzerHistory.length)sampleTimes.push(now);
+  else for(let time=logicAnalyzerLastTime+step;time<=now+step*.25;time+=step)sampleTimes.push(Math.min(time,now));
+  withSignalContext('analyzer',()=>{
+    for(const time of sampleTimes){
+      const values={};for(const port of state.scopeTargets)values[port]=signal(port,time);logicAnalyzerHistory.push({time,values});
+    }
+  });
+  logicAnalyzerLastTime=now;
+  const oldest=now-logicAnalyzerWindow-step;while(logicAnalyzerHistory.length&&logicAnalyzerHistory[0].time<oldest)logicAnalyzerHistory.shift();
+}
+function drawLogicAnalyzer(now){
+  const width=scope.width,height=scope.height,targets=state.scopeTargets;sctx.clearRect(0,0,width,height);sctx.fillStyle='#17282d';sctx.fillRect(0,0,width,height);
+  sctx.strokeStyle='#2e4a50';sctx.lineWidth=1;
+  for(let x=0;x<width;x+=30){sctx.beginPath();sctx.moveTo(x,0);sctx.lineTo(x,height);sctx.stroke();}
+  if(!targets.length){sctx.fillStyle='#71858b';sctx.font='700 10px monospace';sctx.textAlign='center';sctx.fillText('SELECCIONÁ HASTA 6 SALIDAS',width/2,height/2+3);return;}
+  const laneHeight=height/targets.length;
+  for(let lane=0;lane<targets.length;lane++){
+    const port=targets[lane],top=lane*laneHeight,highY=top+5,lowY=top+laneHeight-5,midY=top+laneHeight/2;
+    sctx.strokeStyle='#31484f';sctx.beginPath();sctx.moveTo(0,top);sctx.lineTo(width,top);sctx.stroke();
+    sctx.strokeStyle=scopeTraceColors[lane];sctx.lineWidth=1.7;sctx.beginPath();let started=false,previousY=midY;
+    for(const frame of logicAnalyzerHistory){
+      if(!(port in frame.values))continue;
+      const x=width-(now-frame.time)/logicAnalyzerWindow*width;if(x<0||x>width)continue;
+      const value=frame.values[port],level=analyzerDisplayValue(port,value),y=isHighImpedance(value)?midY:lowY-(lowY-highY)*level;
+      if(!started){sctx.moveTo(x,y);started=true;}else{sctx.lineTo(x,previousY);sctx.lineTo(x,y);}previousY=y;
+    }
+    if(started)sctx.stroke();
+    sctx.fillStyle=scopeTraceColors[lane];sctx.font='800 8px monospace';sctx.textAlign='left';sctx.fillText(String(lane+1),4,top+11);
+  }
+}
 function audioPresentationSimulationTime(now){
   if(state.simulationPaused||!state.audio||!state.ctx)return now;
   try{
@@ -821,7 +952,7 @@ function audioPresentationSimulationTime(now){
   return Math.max(0,state.ctx.currentTime+state.audioTimeOffset-latency);
 }
 function applyVisualOutputFrame(frame){
-  $$('.jack.output').forEach(jack=>jack.classList.toggle('signal-high',(frame.values[jack.dataset.port]||0)>.5));
+  $$('.jack.output').forEach(jack=>{const value=frame.values[jack.dataset.port];jack.classList.toggle('signal-z',isHighImpedance(value));jack.classList.toggle('signal-high',!isHighImpedance(value)&&logicLevel(value));});
 }
 function updateVisualOutputs(now){
   const values={};
@@ -834,10 +965,6 @@ function updateVisualOutputs(now){
   applyVisualOutputFrame(visualOutputFrames[0]||current);
 }
 function animate(){
-  const now=simulationTime(),t=audioPresentationSimulationTime(now); sctx.clearRect(0,0,scope.width,scope.height); sctx.strokeStyle='#2e4a50';sctx.lineWidth=1;
-  for(let x=0;x<scope.width;x+=24){sctx.beginPath();sctx.moveTo(x,0);sctx.lineTo(x,scope.height);sctx.stroke()} for(let y=0;y<scope.height;y+=22){sctx.beginPath();sctx.moveTo(0,y);sctx.lineTo(scope.width,y);sctx.stroke()}
-  const watched=state.scopeTarget;sctx.strokeStyle='#9de9b4';sctx.lineWidth=2;sctx.beginPath();reset4017Runtime('scope');
-  withSignalContext('scope',()=>{for(let x=0;x<scope.width;x++){ const st=Math.max(0,t-(scope.width-x)/900),dynamic=dynamicPortInfo(watched),isAudioMix=dynamic?.module.type==='audioMixer'&&dynamic.port==='out';let v=isAudioMix?signal(watched,st):(signal(watched,st)*2-1); const y=scope.height/2-v*27; x? sctx.lineTo(x,y):sctx.moveTo(x,y); }});sctx.stroke();
-  updateVisualOutputs(now);requestAnimationFrame(animate);
+  const now=simulationTime();updateVisualOutputs(now);updateLogicAnalyzer(now);drawLogicAnalyzer(now);requestAnimationFrame(animate);
 }
 renderModulePalette();renderBuilder({redraw:false});bindInteractiveElements(document);renderTemplateOptions();resetLab({record:false});updateUndoButton();updateSimulationTransport();animate();

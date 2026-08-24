@@ -42,7 +42,7 @@ No hay patches de demostración ni módulos base escondidos. Las cuatro protoboa
 - pausa y tiempo congelado de simulación;
 - selección de jack o cable;
 - `userCables`;
-- salida observada por el scope;
+- hasta seis salidas observadas por el analizador lógico;
 - nombre del template cargado;
 - offset entre el reloj de audio y el reloj lógico.
 
@@ -91,6 +91,10 @@ Los knobs de frecuencia declaran `data-fine-step="1"`. Al mantener `Shift`, tant
 ## Puertos y modelo lógico
 
 Todos los puertos dinámicos usan el formato `idDeModulo.nombreDePuerto`. `dynamicPortInfo()` resuelve el módulo y el puerto. `signal(id, t)` devuelve una señal normalizada y `freqOfOutput(id)` informa su frecuencia cuando puede calcularse.
+
+El modelo distingue LOW (`0`), HIGH (`1`) y alta impedancia (`SIGNAL_Z`), además de valores continuos para CV y audio. `logicLevel()` aplica un umbral común `> 0.5`; `dynamicInput()` resuelve `Z` al pull virtual de la entrada, mientras `dynamicInputSignal()` conserva `Z` en rutas que deben quedar eléctricamente abiertas.
+
+`oscillatorRuntime` conserva fase por contexto. Un cambio de frecuencia o CV integra primero el tramo transcurrido con la frecuencia anterior y continúa desde esa fase, en vez de recalcular `t × frecuencia`. `counter4040Runtime` y `counter4017Runtime` avanzan detectando flancos ascendentes.
 
 Las conexiones sólo existen en `state.userCables` como pares `[salida, entrada]`.
 
@@ -141,7 +145,7 @@ AND, OR, NAND y XOR tienen entradas `a`, `b` y salida `out`. NOT tiene entrada `
 - entrada `clock`;
 - salidas `q1` a `q10` (`÷2` a `÷1024`).
 
-Cada salida divide la frecuencia por `2^n`. Este modelo usa ondas cuadradas ideales y no implementa los otros taps físicos del chip.
+Cada salida representa un bit del contador y divide por `2^n`. El contador comienza en cero y avanza con flancos ascendentes reales de su entrada. No modela el retardo ripple entre etapas ni los otros taps físicos del chip.
 
 ### CD4017
 
@@ -153,7 +157,7 @@ Cada salida divide la frecuencia por `2^n`. Este modelo usa ondas cuadradas idea
 
 Las tres entradas sin cable usan LOW virtual. El contador comienza en Q0, avanza sólo en flancos ascendentes y vuelve a Q0 inmediatamente con Reset HIGH. Carry Out es HIGH en Q0–Q4 y LOW en Q5–Q9, por lo que divide el clock por diez.
 
-El runtime del 4017 se separa por contexto (`visual`, `audio`, `scope`) para que una evaluación no consuma los flancos de otra. Al alinear el audio se copia el estado visual al contexto de audio.
+Los runtimes se separan por contexto (`visual`, `audio`, `analyzer`) para que una evaluación no consuma los flancos de otra. Al alinear audio o iniciar una captura se copia el estado visual al contexto correspondiente.
 
 ### CD4093
 
@@ -164,7 +168,7 @@ Cuatro canales A–D, cada uno con:
 - salida `oscX`;
 - control de 1–1800 Hz.
 
-El gate sin cable usa HIGH virtual para que el oscilador funcione. LOW lo cierra y HIGH lo abre. El modelo representa un oscilador RC simplificado asociado a una NAND Schmitt, no las dos entradas físicas independientes de cada NAND.
+El gate sin cable usa HIGH virtual para que el oscilador funcione. LOW lo cierra dejando su salida en HIGH, y HIGH lo abre. El modelo representa un oscilador RC simplificado asociado a una NAND Schmitt, no las dos entradas físicas independientes de cada NAND.
 
 ### CD40106
 
@@ -203,7 +207,7 @@ Ruta demultiplexor:
 - `commonIn`;
 - `ch0Out` a `ch7Out`.
 
-Con Inhibit HIGH todas las salidas modeladas quedan en LOW. Las entradas de selección e Inhibit sin cable usan LOW virtual, por lo que se selecciona el canal 0.
+Con Inhibit HIGH todas las salidas modeladas quedan en alta impedancia `Z`. También quedan en `Z` los canales no seleccionados. Las entradas de selección e Inhibit sin cable usan LOW virtual, por lo que se selecciona el canal 0.
 
 ### CV Mixer
 
@@ -226,18 +230,18 @@ La fuente de tiempo canónica es `simulationTime()`.
 
 ### Pausar
 
-`pauseSimulation()` guarda el instante actual y congela el reloj lógico. Clocks, osciladores, contadores, LEDs y scope permanecen en ese punto. Si Web Audio está activo, el callback escribe ceros para evitar sostener un nivel DC durante la pausa.
+`pauseSimulation()` guarda el instante actual y congela el reloj lógico. Clocks, osciladores, contadores, LEDs y analizador permanecen en ese punto. Si Web Audio está activo, el callback escribe ceros para evitar sostener un nivel DC durante la pausa.
 
 ### Continuar
 
-`continueSimulation()` reconstruye `simulationEpoch` para retomar exactamente desde el tiempo congelado. Luego alinea la línea temporal de audio y sincroniza el runtime visual/audio del 4017.
+`continueSimulation()` reconstruye `simulationEpoch` para retomar exactamente desde el tiempo congelado. Luego alinea la línea temporal de audio y sincroniza los runtimes de osciladores y contadores.
 
 ### Reiniciar simulación
 
 `resetSimulation()`:
 
 - lleva el tiempo canónico a cero;
-- reinicia todos los runtimes del 4017;
+- reinicia los runtimes de osciladores, CD4040 y CD4017;
 - vacía caches de mixer CV y cuadros visuales diferidos;
 - realinea el audio;
 - conserva módulos, cables, controles y el estado pausado/activo.
@@ -246,7 +250,7 @@ Esto permite pausar, reiniciar y después continuar todos los módulos desde una
 
 ### Reiniciar laboratorio
 
-`resetLab()` restaura además las cuatro protoboards vacías, elimina módulos y cables, limpia el scope y reinicia la simulación. Esta operación entra al historial cuando la inicia el usuario.
+`resetLab()` restaura además las cuatro protoboards vacías, elimina módulos y cables, limpia el analizador y reinicia la simulación. Esta operación entra al historial cuando la inicia el usuario.
 
 ## Audio y presentación visual
 
@@ -254,7 +258,7 @@ Web Audio genera bloques desde el mismo tiempo lógico mediante `audioTimeOffset
 
 Cuando hay audio activo, los indicadores visuales usan una cola corta y `getOutputTimestamp()` o la latencia informada por el navegador para representar el instante que realmente se está oyendo. Esto evita que el gate visible del 4093 aparezca varios pasos separado del LED del 4017.
 
-El scope evalúa su propio contexto del 4017 desde el principio de cada barrido para no alterar el estado de los LEDs ni del audio.
+El analizador mantiene una captura rodante de 600 ms a 1200 muestras por segundo. Admite seis salidas y usa un contexto propio sincronizado desde el visual. Cada señal ocupa un carril; LOW y HIGH se muestran en los extremos y `Z` en la línea media. Las etiquetas permiten retirar trazas individualmente y `LIMPIAR` las quita todas sin tocar cables.
 
 ## Patching
 
@@ -278,7 +282,7 @@ Cada snapshot incluye:
 
 - cables;
 - builder completo;
-- salida del scope;
+- conjunto de salidas del analizador;
 - template cargado;
 - volumen general.
 
@@ -286,13 +290,13 @@ El transporte no entra al historial: pausar, continuar o sincronizar no cambia e
 
 ## Templates
 
-La clave actual de `localStorage` es `lunetta-custom-templates-v5`. Un template V5 guarda:
+La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template V6 guarda:
 
 - placas y módulos;
 - posiciones y parámetros;
 - cables;
 - volumen general;
-- destino del scope;
+- hasta seis destinos del analizador;
 - nombre y fecha de actualización.
 
 No hay migraciones de templates antiguos. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
@@ -315,11 +319,14 @@ Las pruebas importan directamente la sección del modelo de señales de `app.js`
 - cuatro atenuadores independientes;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
 - divisiones del CD4040;
+- conteo por flancos y fase persistente del CD4040;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
 - regresión `Clock → 4040 → 4017 Q → gate 4093`, independiente del orden visual;
 - gate y CV del CD4093;
 - seis canales y CV del CD40106;
-- mux/demux e Inhibit del CD4051;
+- mux/demux, umbral y alta impedancia del CD4051;
+- salida HIGH del 4093 cuando su gate está cerrado;
+- continuidad de fase al cambiar la frecuencia de un oscilador;
 - suma del CV Mixer;
 - mezcla bipolar del Audio Mixer;
 - rango visible de 1–1800 Hz.
@@ -340,8 +347,9 @@ Después de cambios en UI:
 9. Seleccionar, borrar y deshacer cables.
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
-12. Guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
-13. Revisar errores de consola.
+12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`.
+13. Guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
+14. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 

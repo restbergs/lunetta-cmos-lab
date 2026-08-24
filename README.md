@@ -20,7 +20,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Transporte global para pausar, continuar y reiniciar en fase cero toda la simulación sin alterar el patch.
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
-- Templates propios V5 persistentes con placas, módulos, posiciones, controles y cables.
+- Templates propios V6 persistentes con placas, módulos, posiciones, controles, cables y señales observadas.
 - Gestión de templates con carga y eliminación confirmada en dos pasos; borrar uno cargado conserva el patch abierto como estado sin guardar.
 - CD4051, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
 - Controles RC/pitch del CD4093 y CD40106 dentro de cajas completas ubicadas inmediatamente junto a sus salidas.
@@ -33,7 +33,9 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Una sola conexión por entrada: un cable nuevo reemplaza visual y lógicamente al anterior.
 - Selección con clic y borrado con doble clic, `Supr`, `Delete` o `Backspace`.
 - Borrado total del cableado del patch en una sola acción reversible con `Ctrl+Z`.
-- Osciloscopio lógico.
+- Estados de señal LOW, HIGH y alta impedancia `Z`, además de valores continuos para CV/audio.
+- Clocks y osciladores con fase persistente al cambiar frecuencia o CV; CD4040 y CD4017 accionados por flancos.
+- Analizador lógico de hasta seis señales, con ventana de 600 ms, trazas independientes y limpieza individual o total.
 - Audio WebAudio generado desde las señales digitales.
 
 ## Modelo educativo del CD4017
@@ -46,9 +48,15 @@ El modelo conserva estado y flancos lógicos, pero no simula tensiones, tiempos 
 
 El audio y los indicadores de salida comparten una misma línea de tiempo de simulación. El 4017 interpola los flancos ocurridos entre cuadros de animación y, durante la reproducción, los LEDs se presentan compensando la latencia informada por Web Audio. Así, un paso conectado al gate de un 4093 abre ese oscilador durante el mismo paso visible.
 
+## Modelo de señales y analizador
+
+Las salidas pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`) o un valor continuo normalizado. Una entrada lógica interpreta valores mayores a `0,5` como HIGH; una señal `Z` cae al pull virtual definido por esa entrada. El CD4051 queda en `Z` cuando está inhibido o cuando una ruta no está seleccionada. Un oscilador NAND del 4093 detenido con gate LOW reposa en HIGH, como corresponde a esa configuración.
+
+Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch.
+
 ## Transporte de simulación
 
-- `PAUSAR SIM` congela el tiempo lógico, los contadores, los LEDs y el osciloscopio. Si el audio está activo, la salida queda en silencio durante la pausa.
+- `PAUSAR SIM` congela el tiempo lógico, los contadores, los LEDs y el analizador. Si el audio está activo, la salida queda en silencio durante la pausa.
 - `CONTINUAR` retoma exactamente desde el instante congelado, sin saltos de fase.
 - `REINICIAR SIM` lleva clocks, osciladores y contadores a tiempo cero. Conserva placas, módulos, controles y cables, y conserva también el estado pausado/activo.
 - `REINICIAR LAB` además elimina módulos y cables, restaura cuatro placas vacías y sincroniza la simulación en fase cero.

@@ -20,7 +20,7 @@ function createModel(modules){
       return [...connections].reverse().find(cable=>cable[1]===input)?.[0]||null;
     }
     ${appSource.slice(modelStart,modelEnd)}
-    globalThis.model={signal,freqOfOutput,withSignalContext,reset4017Runtime,setMomentaryButton,clearMomentaryButtonRuntime};
+    globalThis.model={signal,freqOfOutput,withSignalContext,reset4017Runtime,resetSignalRuntime,setMomentaryButton,clearMomentaryButtonRuntime,SIGNAL_Z};
   `,context);
   const connect=(from,to)=>{
     const previous=connections.findIndex(cable=>cable[1]===to);
@@ -146,8 +146,9 @@ test('CD4040 divide el clock por potencias de dos',()=>{
   assert.equal(model.freqOfOutput('divider.q1'),5);
   assert.equal(model.freqOfOutput('divider.q6'),10/64);
   assert.equal(model.freqOfOutput('divider.q10'),10/1024);
-  assert.equal(model.signal('divider.q1',.01),1);
-  assert.equal(model.signal('divider.q1',.11),0);
+  assert.equal(model.signal('divider.q1',.01),0,'Comienza en cero antes del primer flanco completo');
+  assert.equal(model.signal('divider.q1',.101),1,'Q1 cambia con el primer flanco ascendente posterior al inicio');
+  assert.equal(model.signal('divider.q1',.201),0,'Q1 conserva fase y vuelve a LOW en el siguiente flanco');
 });
 
 test('CD4017 cuenta flancos, inhibe en HIGH, resetea en HIGH y genera Carry Out',()=>{
@@ -227,12 +228,14 @@ test('CD4093 aplica gate activo en HIGH y CV digital de 0,25× a 2×',()=>{
   const model=createModel([logic,nand]);
   assert.equal(model.signal('nand.oscA',.06),0,'Gate sin cable usa pull-up virtual');
   model.connect('logic.low','nand.gateA');
-  assert.equal(model.signal('nand.oscA',.01),0);
+  assert.equal(model.signal('nand.oscA',.01),1,'Una NAND Schmitt detenida por gate LOW reposa en HIGH');
   model.connect('logic.high','nand.gateA');
   assert.equal(model.signal('nand.oscA',.01),1);
   model.connect('logic.low','nand.cvA');
+  model.resetSignalRuntime();
   assert.equal(model.signal('nand.oscA',.06),1,'CV LOW reduce la frecuencia a 0,25×');
   model.connect('logic.high','nand.cvA');
+  model.resetSignalRuntime();
   assert.equal(model.signal('nand.oscA',.03),0,'CV HIGH eleva la frecuencia a 2×');
 });
 
@@ -257,10 +260,33 @@ test('CD4051 multiplexa y demultiplexa el canal seleccionado; INHIBIT lo silenci
   model.connect('logic.high','mux.commonIn');
   assert.equal(model.signal('mux.commonOut',0),1);
   assert.equal(model.signal('mux.ch3Out',0),1);
-  assert.equal(model.signal('mux.ch2Out',0),0);
+  assert.equal(model.signal('mux.ch2Out',0),model.SIGNAL_Z,'Los canales no seleccionados quedan en alta impedancia');
   model.connect('logic.high','mux.inhibit');
-  assert.equal(model.signal('mux.commonOut',.01),0);
-  assert.equal(model.signal('mux.ch3Out',.01),0);
+  assert.equal(model.signal('mux.commonOut',.01),model.SIGNAL_Z);
+  assert.equal(model.signal('mux.ch3Out',.01),model.SIGNAL_Z);
+});
+
+test('Los selectores del CD4051 usan umbral lógico y una señal Z cae al pull-down virtual',()=>{
+  const mux={id:'mux',type:'4051',params:{}};
+  const zSource={id:'z',type:'4051',params:{}};
+  const attenuator={id:'attenuator',type:'attenuator',params:{gain1:.25,gain2:.75,gain3:0,gain4:0}};
+  const model=createModel([logic,attenuator,mux,zSource]);
+  model.connect('logic.high','attenuator.in1');model.connect('logic.high','attenuator.in2');
+  model.connect('attenuator.out1','mux.selectA');model.connect('logic.high','mux.ch0In');model.connect('logic.low','mux.ch1In');
+  assert.equal(model.signal('mux.commonOut',0),1,'0,25 debe interpretarse como LOW y seleccionar I/O 0');
+  model.connect('attenuator.out2','mux.selectA');
+  assert.equal(model.signal('mux.commonOut',.01),0,'0,75 debe interpretarse como HIGH y seleccionar I/O 1');
+  model.connect('logic.high','z.inhibit');model.connect('z.commonOut','mux.selectA');
+  assert.equal(model.signal('mux.commonOut',.02),1,'Una salida Z conectada a SELECT usa el estado LOW por defecto');
+});
+
+test('Los osciladores conservan fase cuando cambia la frecuencia',()=>{
+  const variableClock={id:'clock',type:'clock',params:{freq:10,shape:.5}};
+  const model=createModel([variableClock]);
+  assert.equal(model.signal('clock.out',.04),1);
+  model.modules[0].params.freq=20;
+  assert.equal(model.signal('clock.out',.041),1,'El cambio de frecuencia no debe recalcular la fase desde t=0');
+  assert.equal(model.signal('clock.out',.047),0,'La fase continúa avanzando con la frecuencia nueva');
 });
 
 test('Mixer CV suma ocho entradas atenuadas y el mixer de audio mezcla en bipolar',()=>{
