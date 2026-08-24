@@ -147,6 +147,37 @@ test('Un clock atraviesa switches bilaterales en ambos sentidos sin perder flanc
   assert.equal(isolated.signal('divider.q1',.251),0,'Un switch abierto no debe dejar pasar flancos');
 });
 
+test('CD4066 conmuta cuatro canales bilaterales independientes con control HIGH',()=>{
+  const bilateral={id:'bilateral',type:'4066',params:{}};
+  const attenuator={id:'attenuator',type:'attenuator',params:{gain1:.25,gain2:0,gain3:0,gain4:0}};
+  const model=createModel([logic,attenuator,bilateral]);
+  model.connect('logic.high','attenuator.in1');
+  model.connectNet('attenuator.out1','bilateral.a1');
+
+  assert.equal(model.signal('bilateral.b1',0),model.SIGNAL_Z,'Un control libre usa pull-down y deja el canal abierto');
+  model.connect('logic.high','bilateral.enable1');
+  assert.equal(model.signal('bilateral.b1',.01),.25,'El canal cerrado debe pasar también niveles continuos atenuados');
+  assert.equal(model.signal('bilateral.b2',.01),model.SIGNAL_Z,'Los otros canales permanecen aislados');
+
+  model.connectNet('logic.high','bilateral.b2');
+  model.connect('logic.high','bilateral.enable2');
+  assert.equal(model.signal('bilateral.a2',.02),1,'La conducción debe funcionar también de B hacia A');
+});
+
+test('CD4066 propaga clocks y expone la contención entre drivers opuestos',()=>{
+  const bilateral={id:'bilateral',type:'4066',params:{}},divider={id:'divider',type:'4040',params:{}};
+  const model=createModel([logic,clock,bilateral,divider]);
+  model.connectNet('clock.out','bilateral.a4');model.connectNet('bilateral.b4','divider.clock');model.connect('logic.high','bilateral.enable4');
+  assert.equal(model.transitionFrequency('divider.clock'),10);
+  assert.equal(model.signal('divider.q1',.01),0);
+  assert.equal(model.signal('divider.q1',.051),1,'El flanco del clock debe atravesar el switch cerrado');
+
+  model.connectNet('logic.high','bilateral.a3');model.connectNet('logic.low','bilateral.b3');model.connect('logic.high','bilateral.enable3');
+  assert.equal(model.signal('bilateral.a3',.06),model.SIGNAL_X);
+  assert.equal(model.signal('bilateral.b3',.06),model.SIGNAL_X);
+  assert.equal(model.engine.diagnostics().status,'contention');
+});
+
 test('Las redes resuelven Z, pulls, drivers compatibles y contención X',()=>{
   const inverter={id:'inverter',type:'not',params:{}};
   const model=createModel([logic,inverter]);
@@ -488,4 +519,7 @@ test('La UI acepta jacks I/O como origen y destino de cables de red',()=>{
   assert.ok(appSource.includes("['input','io'].includes(jack.dataset.kind)"));
   assert.ok(appSource.includes("occupiedPorts=new Set([to])"),'Entradas e I/O deben reemplazar su conexión anterior');
   assert.ok(stylesSource.includes('.jack.io{background:'),'Los puertos bidireccionales deben distinguirse visualmente');
+  assert.ok(appSource.includes("builderDipCore(module,'CD4066BE'"),'El CD4066 debe estar disponible como módulo DIP visual');
+  assert.ok(appSource.includes("`a${index+1}`,`CH ${index+1} · A`,'io'"),'Los lados A del CD4066 deben renderizarse como I/O');
+  assert.ok(appSource.includes("`b${index+1}`,`CH ${index+1} · B`,'io'"),'Los lados B del CD4066 deben renderizarse como I/O');
 });

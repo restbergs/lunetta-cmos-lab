@@ -12,6 +12,7 @@ const templateStorageKey='lunetta-custom-templates-v6';
 const defaultTemplateSeedKey='lunetta-default-templates-v1';
 const moduleCatalog={
   '4051':{label:'CD4051 · MUX/DEMUX 8:1',shortLabel:'4051',defaults:{}},
+  '4066':{label:'CD4066 · QUAD BILATERAL SWITCH',shortLabel:'4066',defaults:{}},
   logic:{label:'FIXED LOGIC',shortLabel:'LOGIC',defaults:{}},
   buttons:{label:'4 BUTTONS · PULL UP/DOWN',shortLabel:'4 BUTTONS',defaults:{pullUp:false}},
   attenuator:{label:'4× ATTENUATOR · IN/OUT',shortLabel:'4 ATTEN',defaults:{gain1:1,gain2:1,gain3:1,gain4:1}},
@@ -30,6 +31,7 @@ const moduleCatalog={
 };
 const modulePaletteMeta={
   '4051':{code:'CD4051',detail:'MUX 8:1',kind:'chip',tone:'brown'},
+  '4066':{code:'CD4066',detail:'4× SWITCH',kind:'chip',tone:'indigo'},
   logic:{code:'HIGH/LOW',detail:'FIXED LOGIC',kind:'box',tone:'red'},
   buttons:{code:'4 BUTTONS',detail:'PULL ↑ / ↓',kind:'box',tone:'orange'},
   attenuator:{code:'4× ATTEN',detail:'IN · LEVEL · OUT',kind:'box',tone:'violet'},
@@ -167,7 +169,7 @@ function builderFader(module,param,label){
   const value=module.params[param];
   return `<div class="mix-strip"><button class="jack input" data-port="${module.id}.in${label}" data-kind="input"></button><div class="mini-fader" data-module-id="${module.id}" data-param="${param}" data-value="${value}"></div><b>${label}</b></div>`;
 }
-const builderChipTypes=new Set(['4051','4040','4017','4093','40106']);
+const builderChipTypes=new Set(['4051','4066','4040','4017','4093','40106']);
 function builderDipBank(module,ports){return ports.map(([port,label,kind='input'])=>builderJack(module,port,label,kind)).join('');}
 function builderDipCore(module,title,subtitle,tone,leftPorts,rightPorts,extra=''){
   return `<div class="builder-dip-layout builder-dip-${module.type}"><div class="builder-dip-bank left-bank">${builderDipBank(module,leftPorts)}</div><div class="builder-dip-chip ${tone}"><div class="notch"></div><div class="pins leftpins"></div><div class="pins rightpins"></div><div class="chip-title">${escapeHtml(title)}</div><div class="chip-sub">${escapeHtml(subtitle)}</div></div><div class="builder-dip-bank right-bank">${builderDipBank(module,rightPorts)}</div></div>${extra}`;
@@ -202,6 +204,12 @@ function builderModuleBody(module){
     const controls=`<div class="builder-dip-controls cols-4">${builderJack(module,'selectA','SELECT A')}${builderJack(module,'selectB','SELECT B')}${builderJack(module,'selectC','SELECT C')}${builderJack(module,'inhibit','INHIBIT')}</div>`;
     return builderDipCore(module,'CD4051BE','8-CHANNEL MUX / DEMUX','tone-4051',left,right,controls);
   }
+  if(module.type==='4066'){
+    const left=Array.from({length:4},(_,index)=>[`a${index+1}`,`CH ${index+1} · A`,'io']);
+    const right=Array.from({length:4},(_,index)=>[`b${index+1}`,`CH ${index+1} · B`,'io']);
+    const controls=`<div class="builder-dip-controls cols-4">${Array.from({length:4},(_,index)=>builderJack(module,`enable${index+1}`,`CTRL ${index+1}`)).join('')}</div><div class="bilateral-note">CONTROL HIGH = A ↔ B · LOW = Z</div>`;
+    return builderDipCore(module,'CD4066BE','QUAD BILATERAL SWITCH','tone-4066',left,right,controls);
+  }
   if(module.type==='logic')return `<div class="builder-port-grid cols-2">${builderJack(module,'high','+ HIGH','output',true)}${builderJack(module,'low','– LOW','output',true)}</div>`;
   if(module.type==='buttons')return builderButtons(module);
   if(module.type==='attenuator')return builderAttenuator(module);
@@ -229,8 +237,8 @@ function builderModuleBody(module){
   if(module.type==='audioMixer')return `<div class="builder-fader-grid cols-6">${Array.from({length:6},(_,i)=>builderFader(module,`gain${i+1}`,i+1)).join('')}</div><div class="builder-section-label">AUDIO BUS</div>${builderJack(module,'out','MIX OUT','output')}`;
   return '';
 }
-function builderModuleHeight(type){return ({'4051':320,logic:125,buttons:190,attenuator:220,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4017':315,'4093':295,'40106':345,cvMixer:175,audioMixer:175})[type]||190;}
-function builderModuleWidth(type){return ({'4051':480,logic:200,buttons:330,attenuator:410,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4017':380,'4093':550,'40106':580,cvMixer:430,audioMixer:420})[type]||260;}
+function builderModuleHeight(type){return ({'4051':320,'4066':250,logic:125,buttons:190,attenuator:220,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4017':315,'4093':295,'40106':345,cvMixer:175,audioMixer:175})[type]||190;}
+function builderModuleWidth(type){return ({'4051':480,'4066':390,logic:200,buttons:330,attenuator:410,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4017':380,'4093':550,'40106':580,cvMixer:430,audioMixer:420})[type]||260;}
 function builderModuleMarkup(module){
   const spec=moduleCatalog[module.type];
   return `<div class="builder-module builder-${module.type}${builderChipTypes.has(module.type)?' builder-chip-module':''}" data-module-id="${module.id}" style="left:${module.x}px;top:${module.y}px"><div class="module-tag"><span class="module-title">MOVER · ${escapeHtml(spec.shortLabel)}</span><span class="module-instance">${module.id.toUpperCase()}</span><button class="module-remove" data-remove-module="${module.id}" title="Quitar módulo" aria-label="Quitar ${escapeHtml(spec.label)}">×</button></div><div class="builder-module-body">${builderModuleBody(module)}</div></div>`;

@@ -9,6 +9,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - CD4093: cuatro osciladores/gates simplificados con rangos AUDIO/LFO y una entrada CV por canal.
 - CD40106: seis osciladores Schmitt RC independientes con rangos AUDIO/LFO, todos con CV.
 - CD4051: multiplexor/demultiplexor digital 8:1 con selectores A/B/C, inhibit y conexiones I/O explícitas.
+- CD4066: cuatro switches bilaterales independientes con jacks I/O, control HIGH y aislamiento `Z` en LOW.
 - Fuente de lógica fija con salidas `+ HIGH` y `– LOW` para polarizar entradas.
 - Módulo de cuatro pulsadores momentáneos con salidas independientes y switch común de resistencia pull-down/pull-up.
 - Atenuador cuádruple con cuatro rutas independientes `IN → LEVEL → OUT`, regulables entre 0 y 100 % sin mezclar las señales.
@@ -17,14 +18,14 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Inicio completamente limpio: cuatro protoboards vacías, sin módulos ni cables preconfigurados.
 - Lab Builder con cuatro protoboards iniciales seleccionables; todas aceptan módulos nuevos y pueden eliminarse o restaurarse con `Ctrl+Z`.
 - Barra lateral y canvas con desplazamientos independientes; recorrer la paleta o los templates no mueve las protoboards.
-- Paleta visual de dieciséis tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier placa y posición; un clic lo agrega a la placa activa.
+- Paleta visual de diecisiete tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier placa y posición; un clic lo agrega a la placa activa.
 - Transporte global para pausar, continuar y reiniciar en fase cero toda la simulación sin alterar el patch.
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
 - Template inicial `base` disponible sin cargar el canvas: contiene Variable Clock, CD4040 y Audio Mixer en la Protoboard 1.
 - Templates propios V6 persistentes con placas, módulos, posiciones, controles, cables y señales observadas.
 - Gestión de templates con carga y eliminación confirmada en dos pasos; borrar uno cargado conserva el patch abierto como estado sin guardar.
-- CD4051, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
+- CD4051, CD4066, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
 - Controles RC/pitch del CD4093 y CD40106 dentro de cajas completas ubicadas inmediatamente junto a sus salidas.
 - Selector común AUDIO `1–1800 Hz` / LFO `0,01–10 Hz` en Variable Clock, CD4093 y CD40106.
 - Ajuste fino de frecuencia: mantener `Shift` al arrastrar un knob o usar la rueda cambia el valor en pasos de 1 Hz en AUDIO y 0,01 Hz en LFO.
@@ -69,7 +70,13 @@ El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. 
 
 La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X`. Los eventos se ordenan por tiempo y prioridad, y el feedback combinacional se itera hasta converger: los lazos estables conservan su resultado y los inestables muestran `X` en vez de transformarse silenciosamente en LOW.
 
-La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. Esta base queda disponible para el 4051 real, 4066, matrices y Rungler.
+La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. El CD4066 visual ya usa esta infraestructura; la misma base queda disponible para el 4051 real, matrices y Rungler.
+
+## Modelo educativo del CD4066
+
+El módulo reúne cuatro rutas independientes `A ↔ B`, cada una gobernada por su entrada `CTRL`. Un control HIGH cierra el switch y une ambos jacks en una misma red bidireccional; un control LOW —también el estado por defecto mediante pull-down virtual— lo abre y deja ambos lados aislados en `Z` si no existe otro driver.
+
+Los canales transmiten niveles lógicos, valores continuos/CV y clocks. Si el switch cerrado une drivers incompatibles, la red entrega `X` y reporta contención. Es un modelo lúdico idealizado: todavía no representa resistencia de encendido, límites de tensión, capacitancia, fuga, distorsión ni tiempos de conmutación del integrado físico.
 
 ## Transporte de simulación
 

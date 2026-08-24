@@ -68,7 +68,7 @@ Todas las protoboards se renderizan dentro de `#customBoards`. Todas pueden:
 
 El shell ocupa exactamente el viewport y bloquea el scroll del documento. `.sidebar` y `.workspace` son las dos únicas regiones desplazables: cada una usa su propio `overflow` y `overscroll-behavior`, de modo que recorrer la paleta y los templates no cambia la posición del canvas ni viceversa.
 
-Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera dieciséis tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
+Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera diecisiete tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
 
 - Arrastrar una tarjeta sobre una placa resalta el destino y la agrega en la posición de drop.
 - Hacer clic en una tarjeta la agrega a la placa activa como alternativa de teclado/puntero.
@@ -80,6 +80,7 @@ Los módulos comparten un encabezado angosto y coloreado. El encabezado mueve el
 Los módulos con forma de chip DIP son:
 
 - CD4051;
+- CD4066;
 - CD4040;
 - CD4017;
 - CD4093;
@@ -218,6 +219,17 @@ Ruta demultiplexor:
 
 Con Inhibit HIGH todas las salidas modeladas quedan en alta impedancia `Z`. También quedan en `Z` los canales no seleccionados. Las entradas de selección e Inhibit sin cable usan LOW virtual, por lo que se selecciona el canal 0.
 
+### CD4066
+
+El módulo expone cuatro switches bilaterales independientes:
+
+- pares I/O `a1`/`b1` a `a4`/`b4`;
+- controles `enable1` a `enable4`, con pull-down virtual.
+
+Un control HIGH une ambos lados del canal y permite conducción A → B o B → A. Un control LOW abre el switch y deja cada lado aislado; sin otro driver, el jack se resuelve como `Z`. Las rutas admiten lógica, valores continuos/CV y clocks. Si un canal cerrado une drivers incompatibles, ambos lados se resuelven como `X` y el motor informa contención.
+
+El modelo es ideal: no simula resistencia `R_ON`, capacitancia, fuga, distorsión, alimentación, límites analógicos ni retardo de conmutación del CD4066 físico.
+
 ### CV Mixer
 
 Tiene ocho entradas, ocho atenuadores y una salida unipolar. Sólo entran en el cálculo los canales conectados:
@@ -245,7 +257,7 @@ La base arquitectónica ya está implementada:
 6. El runtime no se serializa con módulos/templates y se sincroniza por contextos `visual`, `audio` y `analyzer`.
 7. Hay cache por contexto/instante/puerto y la inferencia de frecuencia queda como metadato auxiliar para muestrear flancos, no como valor lógico.
 
-La representación visual de jacks `io` y el gesto de patch bidireccional ya forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. La siguiente capa puede construir el 4051 real, 4066, matrices y Rungler sobre estas redes. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
+La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. El CD4066 visible ya está construido sobre estos puentes de red y puede conmutar clocks sin perder flancos. La siguiente capa puede construir el 4051 real, matrices y Rungler sobre la misma infraestructura. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
 
 ## Transporte global
 
@@ -359,6 +371,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - gate y CV del CD4093;
 - seis canales y CV del CD40106;
 - mux/demux, umbral y alta impedancia del CD4051;
+- cuatro switches independientes, conducción bilateral, clocks, CV, aislamiento `Z` y contención `X` del CD4066;
 - salida HIGH del 4093 cuando su gate está cerrado;
 - continuidad de fase al cambiar la frecuencia de un oscilador;
 - suma del CV Mixer;
@@ -373,7 +386,7 @@ Después de cambios en UI:
 
 1. Confirmar cuatro placas vacías al cargar y cero `.builder-module`.
 2. Seleccionar cada placa desde el canvas y desde el selector.
-3. Comprobar que la paleta muestra dieciséis tarjetas; agregar módulos con clic y arrastrando hacia placas diferentes.
+3. Comprobar que la paleta muestra diecisiete tarjetas; agregar módulos con clic y arrastrando hacia placas diferentes.
 4. Verificar encabezados angostos, coloreados y consistentes.
 5. Verificar que las cajas RC queden junto a las salidas del 4093/40106.
 6. Llevar clocks y osciladores a 1 Hz y 1800 Hz; activar LFO y comprobar 0,01 Hz y 10 Hz.
@@ -385,7 +398,8 @@ Después de cambios en UI:
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`.
 13. Confirmar que `base` aparece sin cargar módulos; cargarlo y verificar Clock + CD4040 + Audio Mixer en Protoboard 1. Luego guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
-15. Revisar errores de consola.
+15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
+16. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 
