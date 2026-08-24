@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const appUrl=new URL('../app.js',import.meta.url);
+const appSource=fs.readFileSync(appUrl,'utf8');
+const modelStart=appSource.indexOf('const counter4017Runtime');
+const modelEnd=appSource.indexOf('function escapeHtml');
+
+assert.notEqual(modelStart,-1,'No se encontró el comienzo del modelo de señales');
+assert.notEqual(modelEnd,-1,'No se encontró el final del modelo de señales');
+
+function createModel(modules){
+  const connections=[];
+  const context={builder:{modules:structuredClone(modules)},connections};
+  vm.createContext(context);
+  vm.runInContext(`
+    function connectionFor(input){
+      return [...connections].reverse().find(cable=>cable[1]===input)?.[0]||null;
+    }
+    ${appSource.slice(modelStart,modelEnd)}
+    globalThis.model={signal,freqOfOutput,withSignalContext,reset4017Runtime,setMomentaryButton,clearMomentaryButtonRuntime};
+  `,context);
+  const connect=(from,to)=>{
+    const previous=connections.findIndex(cable=>cable[1]===to);
+    if(previous>=0)connections.splice(previous,1);
+    connections.push([from,to]);
+  };
+  const disconnect=to=>{
+    const index=connections.findIndex(cable=>cable[1]===to);
+    if(index>=0)connections.splice(index,1);
+  };
+  return {...context.model,connect,disconnect,modules:context.builder.modules};
+}
+
+function createKnobMath(){
+  const start=appSource.indexOf('function knobDragDelta');
+  const end=appSource.indexOf('function bindKnob');
+  assert.notEqual(start,-1,'No se encontró la matemática de control fino');
+  assert.notEqual(end,-1,'No se encontró el final de la matemática de knobs');
+  const context={};vm.createContext(context);
+  vm.runInContext(`${appSource.slice(start,end)}globalThis.knobs={knobDragDelta,knobWheelDelta,fineAdjustedValue};`,context);
+  return context.knobs;
+}
+
+const logic={id:'logic',type:'logic',params:{}};
+const clock={id:'clock',type:'clock',params:{freq:10,shape:.5}};
+
+test('Fixed Logic y clock entregan niveles y frecuencia correctos',()=>{
+  const model=createModel([logic,clock]);
+  assert.equal(model.signal('logic.high',0),1);
+  assert.equal(model.signal('logic.low',0),0);
+  assert.equal(model.freqOfOutput('clock.out'),10);
+  assert.equal(model.signal('clock.out',.01),1);
+  assert.equal(model.signal('clock.out',.06),0);
+});
+
+test('AND, OR, NOT, NAND y XOR implementan sus tablas de verdad sin osciladores',()=>{
+  const gates=[
+    {id:'and',type:'and',params:{}},
+    {id:'or',type:'or',params:{}},
+    {id:'not',type:'not',params:{}},
+    {id:'nand',type:'nand',params:{}},
+    {id:'xor',type:'xor',params:{}}
+  ];
+  const model=createModel([logic,clock,...gates]);
+
+  assert.equal(model.signal('and.out',0),0);
+  assert.equal(model.signal('or.out',0),0);
+  assert.equal(model.signal('not.out',0),1);
+  assert.equal(model.signal('nand.out',0),1);
+  assert.equal(model.signal('xor.out',0),0);
+
+  for(const gate of ['and','or','nand','xor']){
+    model.connect('logic.high',`${gate}.a`);
+    model.connect('logic.low',`${gate}.b`);
+  }
+  model.connect('logic.low','not.in');
+  assert.equal(model.signal('and.out',.01),0);
+  assert.equal(model.signal('or.out',.01),1);
+  assert.equal(model.signal('not.out',.01),1);
+  assert.equal(model.signal('nand.out',.01),1);
+  assert.equal(model.signal('xor.out',.01),1);
+
+  for(const gate of ['and','or','nand','xor'])model.connect('logic.high',`${gate}.b`);
+  model.connect('logic.high','not.in');
+  assert.equal(model.signal('and.out',.02),1);
+  assert.equal(model.signal('or.out',.02),1);
+  assert.equal(model.signal('not.out',.02),0);
+  assert.equal(model.signal('nand.out',.02),0);
+  assert.equal(model.signal('xor.out',.02),0);
+
+  model.connect('clock.out','and.a');
+  assert.equal(model.freqOfOutput('and.out'),10);
+});
+
+test('El módulo de cuatro pulsadores invierte su estado entre pull-down y pull-up',()=>{
+  const buttons={id:'buttons',type:'buttons',params:{pullUp:false}};
+  const model=createModel([buttons]);
+
+  for(let channel=1;channel<=4;channel++)assert.equal(model.signal(`buttons.out${channel}`,0),0,'Pull-down debe dejar las salidas libres en LOW');
+  model.setMomentaryButton('buttons.out2',true);
+  assert.equal(model.signal('buttons.out2',.01),1,'Al pulsar con pull-down la salida debe ser HIGH');
+  assert.equal(model.signal('buttons.out1',.01),0,'Los cuatro pulsadores deben ser independientes');
+  model.setMomentaryButton('buttons.out2',false);
+  assert.equal(model.signal('buttons.out2',.02),0);
+
+  model.modules.find(module=>module.id==='buttons').params.pullUp=true;
+  for(let channel=1;channel<=4;channel++)assert.equal(model.signal(`buttons.out${channel}`,.03),1,'Pull-up debe dejar las salidas libres en HIGH');
+  model.setMomentaryButton('buttons.out4',true);
+  assert.equal(model.signal('buttons.out4',.04),0,'Al pulsar con pull-up la salida debe ser LOW');
+  model.clearMomentaryButtonRuntime();
+  assert.equal(model.signal('buttons.out4',.05),1);
+  assert.equal(model.freqOfOutput('buttons.out1'),0,'Los pulsadores no deben incorporar osciladores');
+});
+
+test('El atenuador cuádruple regula cuatro señales sin mezclarlas',()=>{
+  const attenuator={id:'attenuator',type:'attenuator',params:{gain1:.25,gain2:.5,gain3:0,gain4:1}};
+  const audio={id:'audio',type:'audioMixer',params:{gain1:1,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}};
+  const model=createModel([logic,clock,attenuator,audio]);
+  for(let channel=1;channel<=4;channel++)model.connect('logic.high',`attenuator.in${channel}`);
+
+  assert.equal(model.signal('attenuator.out1',0),.25);
+  assert.equal(model.signal('attenuator.out2',0),.5);
+  assert.equal(model.signal('attenuator.out3',0),0);
+  assert.equal(model.signal('attenuator.out4',0),1);
+
+  model.connect('clock.out','attenuator.in1');
+  assert.equal(model.signal('attenuator.out1',.01),.25);
+  assert.equal(model.signal('attenuator.out1',.06),0);
+  assert.equal(model.signal('attenuator.out2',.06),.5,'Cada canal debe conservar su propia entrada y nivel');
+  assert.equal(model.freqOfOutput('attenuator.out1'),10,'El atenuador debe conservar la frecuencia de la entrada');
+  assert.equal(model.freqOfOutput('attenuator.out3'),0,'Un canal cerrado al 0 % debe quedar sin señal');
+
+  model.connect('attenuator.out1','audio.in1');
+  const audioHigh=model.signal('audio.out',.01),audioLow=model.signal('audio.out',.06);
+  assert.ok(audioHigh>0&&audioLow<0,'También debe atenuar una señal bipolar sin introducir offset');
+  assert.ok(Math.abs(Math.abs(audioHigh)-Math.abs(audioLow))<1e-12);
+});
+
+test('CD4040 divide el clock por potencias de dos',()=>{
+  const divider={id:'divider',type:'4040',params:{}};
+  const model=createModel([clock,divider]);
+  model.connect('clock.out','divider.clock');
+  assert.equal(model.freqOfOutput('divider.q1'),5);
+  assert.equal(model.freqOfOutput('divider.q6'),10/64);
+  assert.equal(model.freqOfOutput('divider.q10'),10/1024);
+  assert.equal(model.signal('divider.q1',.01),1);
+  assert.equal(model.signal('divider.q1',.11),0);
+});
+
+test('CD4017 cuenta flancos, inhibe en HIGH, resetea en HIGH y genera Carry Out',()=>{
+  const counter={id:'counter',type:'4017',params:{}};
+  const model=createModel([logic,clock,counter]);
+  model.connect('clock.out','counter.clock');
+
+  model.reset4017Runtime();
+  assert.equal(model.signal('counter.q0',.001),1);
+  model.signal('counter.q0',.06);
+  assert.equal(model.signal('counter.q1',.101),1);
+  model.signal('counter.q1',.16);
+  assert.equal(model.signal('counter.q2',.201),1);
+
+  model.connect('logic.high','counter.clockEnable');
+  model.signal('counter.q2',.26);
+  assert.equal(model.signal('counter.q2',.301),1,'Clock Enable HIGH debe conservar el paso');
+
+  model.connect('logic.high','counter.reset');
+  assert.equal(model.signal('counter.q0',.35),1,'Reset HIGH debe forzar Q0');
+  assert.equal(model.signal('counter.carryOut',.35),1);
+
+  model.disconnect('counter.reset');
+  model.connect('logic.low','counter.clockEnable');
+  model.signal('counter.q0',.36);
+  for(let edge=4;edge<=8;edge++){
+    model.signal('counter.q0',edge/10-.04);
+    model.signal('counter.q0',edge/10+.001);
+  }
+  assert.equal(model.signal('counter.q5',.801),1);
+  assert.equal(model.signal('counter.carryOut',.801),0,'Carry Out debe estar LOW en Q5–Q9');
+  assert.equal(model.freqOfOutput('counter.carryOut'),1);
+});
+
+test('CD4017 conserva el mismo paso en los contextos visual y de audio',()=>{
+  const fastClock={...clock,params:{freq:120,shape:.5}};
+  const counter={id:'counter',type:'4017',params:{}};
+  const model=createModel([fastClock,counter]);
+  model.connect('clock.out','counter.clock');
+  const activeStep=(context,time)=>model.withSignalContext(context,()=>{
+    for(let step=0;step<10;step++)if(model.signal(`counter.q${step}`,time))return step;
+    return -1;
+  });
+
+  activeStep('visual',0);
+  activeStep('audio',0);
+  let previousSample=0;
+  for(let frame=1;frame<=12;frame++){
+    const frameTime=frame/60,lastSample=Math.round(frameTime*48000);
+    for(let sample=previousSample+1;sample<=lastSample;sample++)activeStep('audio',sample/48000);
+    assert.equal(activeStep('visual',frameTime),activeStep('audio',frameTime),`frame ${frame}`);
+    previousSample=lastSample;
+  }
+});
+
+test('Un paso del CD4017 puede gatear un 4093 sin congelar un clock encadenado',()=>{
+  const fastClock={...clock,params:{freq:120,shape:.5}};
+  const divider={id:'divider',type:'4040',params:{}};
+  const counter={id:'counter',type:'4017',params:{}};
+  const nand={id:'nand',type:'4093',params:{oscA:83,oscB:47,oscC:173,oscD:61}};
+  const model=createModel([fastClock,divider,nand,counter]);
+  model.connect('clock.out','divider.clock');
+  model.connect('divider.q1','counter.clock');
+  model.connect('counter.q0','nand.gateA');
+
+  const steps=[];
+  for(let frame=0;frame<=12;frame++){
+    const time=frame/60;
+    model.signal('nand.oscA',time);
+    for(let step=0;step<10;step++)if(model.signal(`counter.q${step}`,time)){steps.push(step);break;}
+  }
+  assert.ok(new Set(steps).size>1,`El contador quedó congelado en ${steps.join(', ')}`);
+});
+
+test('CD4093 aplica gate activo en HIGH y CV digital de 0,25× a 2×',()=>{
+  const nand={id:'nand',type:'4093',params:{oscA:10,oscB:20,oscC:30,oscD:40}};
+  const model=createModel([logic,nand]);
+  assert.equal(model.signal('nand.oscA',.06),0,'Gate sin cable usa pull-up virtual');
+  model.connect('logic.low','nand.gateA');
+  assert.equal(model.signal('nand.oscA',.01),0);
+  model.connect('logic.high','nand.gateA');
+  assert.equal(model.signal('nand.oscA',.01),1);
+  model.connect('logic.low','nand.cvA');
+  assert.equal(model.signal('nand.oscA',.06),1,'CV LOW reduce la frecuencia a 0,25×');
+  model.connect('logic.high','nand.cvA');
+  assert.equal(model.signal('nand.oscA',.03),0,'CV HIGH eleva la frecuencia a 2×');
+});
+
+test('CD40106 expone seis osciladores y aplica la misma modulación CV',()=>{
+  const inverter={id:'inverter',type:'40106',params:{osc1:10,osc2:20,osc3:30,osc4:40,osc5:50,osc6:60}};
+  const model=createModel([logic,inverter]);
+  assert.equal(model.freqOfOutput('inverter.osc6'),60);
+  model.connect('logic.low','inverter.cv1');
+  assert.equal(model.signal('inverter.osc1',.06),1);
+  model.connect('logic.high','inverter.cv1');
+  assert.equal(model.signal('inverter.osc1',.03),0);
+});
+
+test('CD4051 multiplexa y demultiplexa el canal seleccionado; INHIBIT lo silencia',()=>{
+  const mux={id:'mux',type:'4051',params:{}};
+  const model=createModel([logic,mux]);
+  model.connect('logic.high','mux.selectA');
+  model.connect('logic.high','mux.selectB');
+  model.connect('logic.low','mux.selectC');
+  model.connect('logic.low','mux.inhibit');
+  model.connect('logic.high','mux.ch3In');
+  model.connect('logic.high','mux.commonIn');
+  assert.equal(model.signal('mux.commonOut',0),1);
+  assert.equal(model.signal('mux.ch3Out',0),1);
+  assert.equal(model.signal('mux.ch2Out',0),0);
+  model.connect('logic.high','mux.inhibit');
+  assert.equal(model.signal('mux.commonOut',.01),0);
+  assert.equal(model.signal('mux.ch3Out',.01),0);
+});
+
+test('Mixer CV suma ocho entradas atenuadas y el mixer de audio mezcla en bipolar',()=>{
+  const gains8=Object.fromEntries(Array.from({length:8},(_,index)=>[`gain${index+1}`,index<2?.5:0]));
+  const gains6=Object.fromEntries(Array.from({length:6},(_,index)=>[`gain${index+1}`,index<2?1:0]));
+  const cv={id:'cv',type:'cvMixer',params:gains8};
+  const audio={id:'audio',type:'audioMixer',params:gains6};
+  const model=createModel([logic,cv,audio]);
+  model.connect('logic.high','cv.in1');
+  model.connect('logic.low','cv.in2');
+  assert.equal(model.signal('cv.out',0),.5);
+  model.connect('logic.high','audio.in1');
+  assert.ok(model.signal('audio.out',0)>.8);
+  model.connect('logic.low','audio.in2');
+  assert.equal(model.signal('audio.out',.01),0);
+});
+
+test('Todos los controles de frecuencia visibles declaran 1–1800 Hz',()=>{
+  assert.ok(appSource.includes("builderKnob(module,'freq','FREQ',1,1800)"));
+  assert.ok(appSource.includes('builderKnob(module,`osc${channel}`,`OSC ${channel}`,1,1800)'));
+  assert.ok(appSource.includes('builderKnob(module,`osc${i+1}`,`OSC ${i+1}`,1,1800)'));
+});
+
+test('Shift cambia los knobs de frecuencia a pasos finos de 1 Hz',()=>{
+  const knobs=createKnobMath(),frequencyKnob={dataset:{min:'1',max:'1800',fineStep:'1'}};
+  assert.ok(knobs.knobDragDelta(frequencyKnob,1,false)>14);
+  assert.equal(knobs.knobDragDelta(frequencyKnob,1,true),1);
+  assert.equal(knobs.knobWheelDelta(frequencyKnob,100,true),-1);
+  assert.equal(knobs.fineAdjustedValue(frequencyKnob,83.4,true),83);
+});

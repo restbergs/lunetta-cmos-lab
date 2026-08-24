@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Lunetta CMOS Lab</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css?v=23" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">◫</div>
+        <div>
+          <div class="brand-title">LUNETTA CMOS LAB</div>
+          <div class="brand-subtitle">4040 · 4017 · 4093 · 40106 · patchable logic synth</div>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="audioBtn" class="btn primary"><span class="led"></span> PLAY AUDIO</button>
+        <div class="sim-transport" role="group" aria-label="Transporte de simulación">
+          <button id="pauseSimBtn" class="btn">PAUSAR SIM</button>
+          <button id="continueSimBtn" class="btn" disabled>CONTINUAR</button>
+          <button id="resetSimBtn" class="btn">REINICIAR SIM</button>
+        </div>
+        <button id="resetBtn" class="btn">REINICIAR LAB</button>
+        <div class="cpu-pill"><span id="statusLed" class="tiny-led"></span><span id="simStatus">SIM ACTIVA</span></div>
+      </div>
+    </header>
+
+    <aside class="sidebar">
+      <div class="side-section">
+        <div class="side-label">PATCHING</div>
+        <div class="legend-row"><span class="dot out"></span> salida</div>
+        <div class="legend-row"><span class="dot in"></span> entrada</div>
+        <div class="hint">Arrastrá una <b>salida</b> hasta una <b>entrada</b>. Un cable nuevo reemplaza al anterior. Clic selecciona; doble clic o <b>Supr</b> elimina.</div>
+        <div id="patchFeedback" class="patch-feedback" aria-live="polite">Laboratorio vacío listo para conectar.</div>
+        <button id="undoBtn" class="btn block" disabled>DESHACER · CTRL+Z</button>
+        <button id="clearAllBtn" class="btn block danger">QUITAR TODOS LOS CABLES</button>
+      </div>
+
+      <div class="side-section compact">
+        <div class="side-label">MASTER</div>
+        <div class="control-row single">
+          <div class="knob-wrap">
+            <div class="knob" data-control="masterLevel" data-min="0" data-max="1" data-value="0.58"><i></i></div>
+            <span>VOLUMEN GENERAL</span><b id="masterLevelRead">58%</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="side-section compact template-panel">
+        <div class="side-label">MIS TEMPLATES</div>
+        <input id="templateName" class="lab-input" maxlength="32" placeholder="Nombre del template" aria-label="Nombre del template" />
+        <button id="saveTemplateBtn" class="btn block">GUARDAR ESTADO ACTUAL</button>
+        <select id="templateSelect" class="lab-select" aria-label="Templates guardados"><option value="">Sin templates guardados</option></select>
+        <div class="template-actions">
+          <button id="loadTemplateBtn" class="btn" disabled>CARGAR</button>
+          <button id="deleteTemplateBtn" class="btn danger" disabled>ELIMINAR TEMPLATE</button>
+        </div>
+      </div>
+
+      <div class="side-section compact builder-panel">
+        <div class="side-label">LAB BUILDER</div>
+        <label class="field-label" for="builderBoardSelect">PROTOBOARD ACTIVA</label>
+        <select id="builderBoardSelect" class="lab-select" aria-label="Protoboard activa"></select>
+        <button id="addBoardBtn" class="btn block">+ AGREGAR PROTOBOARD</button>
+
+        <div class="field-label">MÓDULOS · ARRASTRAR AL CANVAS</div>
+        <div id="modulePalette" class="module-palette" aria-label="Paleta de módulos"></div>
+        <div class="hint builder-hint">Arrastrá una tarjeta a cualquier placa y soltala donde quieras. También podés hacer clic para agregarla a la placa activa. En frecuencias, mantené <b>Shift</b> para ajustar de a 1 Hz.</div>
+      </div>
+    </aside>
+
+    <main class="workspace" id="workspace">
+      <svg id="cables" class="cables" aria-label="Cables del patch"></svg>
+      <div class="workspace-head">
+        <div>
+          <div class="crumb">WORKBENCH / EMPTY LAB</div>
+          <h1 id="patchTitle">Laboratorio vacío</h1>
+        </div>
+        <div class="scope-card">
+          <canvas id="scope" width="390" height="88"></canvas>
+          <div class="scope-meta"><span>LOGIC OUT</span><span id="scopeLabel">SIN SEÑAL</span></div>
+        </div>
+      </div>
+
+      <div id="customBoards" aria-live="polite"></div>
+      <div class="footer-note"><span>V1 · DIGITAL LOGIC + CV APPROXIMATION</span><span>Click cable: select · double click / Supr: remove</span><span id="patchCount">0 cables</span></div>
+    </main>
+  </div>
+
+  <script src="app.js?v=23"></script>
+</body>
+</html>
