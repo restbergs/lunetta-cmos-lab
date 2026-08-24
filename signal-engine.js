@@ -59,8 +59,7 @@ function portDefinitions(module){
     add(Array.from({length:6},(_,i)=>`osc${i+1}`),output());
   }else if(module.type==='4051'){
     add(['selectA','selectB','selectC','inhibit'],input(0));
-    add([...Array.from({length:8},(_,i)=>`ch${i}In`),'commonIn'],input(null,'continuous'));
-    add([...Array.from({length:8},(_,i)=>`ch${i}Out`),'commonOut'],output('continuous'));
+    add([...Array.from({length:8},(_,i)=>`ch${i}`),'common'],io());
   }else if(module.type==='cvMixer'){
     add(Array.from({length:8},(_,i)=>`in${i+1}`),input(null,'continuous'));add(['out'],output('continuous'));
   }else if(module.type==='audioMixer'){
@@ -142,7 +141,12 @@ class SignalEngine{
     const portA=`${module.id}.${a}`,portB=`${module.id}.${b}`,controlPort=`${module.id}.${control}`;
     if(this.portToNetwork.has(portA)&&this.portToNetwork.has(portB)&&this.ports.has(controlPort))this.bridges.push({moduleId:module.id,a:portA,b:portB,netA:this.portToNetwork.get(portA),netB:this.portToNetwork.get(portB),control:controlPort,activeHigh});
   }
+  _add4051Bridge(module,channel){
+    const portA=`${module.id}.ch${channel}`,portB=`${module.id}.common`;
+    if(this.portToNetwork.has(portA)&&this.portToNetwork.has(portB))this.bridges.push({moduleId:module.id,a:portA,b:portB,netA:this.portToNetwork.get(portA),netB:this.portToNetwork.get(portB),selector:'4051',channel});
+  }
   _compileModuleBridges(module){
+    if(module.type==='4051')for(let channel=0;channel<8;channel++)this._add4051Bridge(module,channel);
     if(module.type==='switch')this._addBridge(module,'a','b','enable',module.params?.activeHigh!==false);
     if(module.type==='4066')for(let channel=1;channel<=4;channel++)this._addBridge(module,`a${channel}`,`b${channel}`,`enable${channel}`,true);
     for(const bridge of module.bridges||[])this._addBridge(module,bridge.a,bridge.b,bridge.control,bridge.activeHigh!==false);
@@ -188,7 +192,7 @@ class SignalEngine{
   _solvePort(id,t,recordDiagnostics=false){
     let guesses=new Map(this.feedbackGuesses.get(this.context)||[]),lastValue=SIGNAL_Z,lastSession=null;
     for(let iteration=1;iteration<=this.maxFeedbackIterations;iteration++){
-      const session={memo:new Map(),visiting:new Set(),observed:new Map(),guesses,cycles:new Set(),contentions:new Set()};
+      const session={memo:new Map(),visiting:new Set(),observed:new Map(),guesses,cycles:new Set(),signalCycles:new Set(),bridgeControlNetworkStack:[],contentions:new Set()};
       lastValue=this._readPort(id,t,session);lastSession=session;
       if(!session.cycles.size){
         for(const [network,value] of session.observed)guesses.set(network,value);this.feedbackGuesses.set(this.context,guesses);
@@ -198,9 +202,9 @@ class SignalEngine{
       const stable=[...session.observed].every(([network,value])=>equivalentSignal(guesses.get(network),value));
       for(const [network,value] of session.observed)guesses.set(network,value);
       if(stable){
-        const unknown=isUnknown(lastValue)||[...session.observed.values()].some(isUnknown),status=session.contentions.size?'contention':unknown?'unstable':'stable-feedback';
+        const unknown=isUnknown(lastValue)||[...session.observed.values()].some(isUnknown),status=session.contentions.size?'contention':unknown?'unstable':session.signalCycles.size?'stable-feedback':'acyclic';
         this.feedbackGuesses.set(this.context,guesses);
-        if(recordDiagnostics)this.lastDiagnostics.set(this.context,{status,iterations:iteration,cycles:[...session.cycles],contentions:[...session.contentions]});
+        if(recordDiagnostics)this.lastDiagnostics.set(this.context,{status,iterations:iteration,cycles:[...session.signalCycles],contentions:[...session.contentions]});
         return status==='unstable'?SIGNAL_X:lastValue;
       }
     }
@@ -213,15 +217,27 @@ class SignalEngine{
     const network=this.portToNetwork.get(id);if(!network)return SIGNAL_Z;
     return this._resolveNetwork(network,t,session);
   }
+  _bridgeState(bridge,t,session){
+    const stack=session.bridgeControlNetworkStack||(session.bridgeControlNetworkStack=[]);stack.push({moduleId:bridge.moduleId,networks:new Set([bridge.netA,bridge.netB])});
+    try{
+      if(bridge.selector==='4051'){
+        const selected=this._selected4051Channel(this.moduleById.get(bridge.moduleId),t,session);
+        return selected===SIGNAL_X?SIGNAL_X:selected===bridge.channel?1:0;
+      }
+      const control=logicState(this._readPort(bridge.control,t,session));
+      if(control===SIGNAL_X||control===SIGNAL_Z)return control;
+      return bridge.activeHigh?(control===1?1:0):(control===0?1:0);
+    }finally{stack.pop();}
+  }
   _reachableNetworks(start,t,session){
     const found=new Set([start]),queue=[start];let unknownBridge=false;
     while(queue.length){
       const current=queue.shift();
       for(const bridge of this.bridges){
         const other=bridge.netA===current?bridge.netB:bridge.netB===current?bridge.netA:null;if(!other||found.has(other))continue;
-        const control=logicState(this._readPort(bridge.control,t,session));
-        if(control===SIGNAL_X||control===SIGNAL_Z){unknownBridge=true;continue;}
-        const active=bridge.activeHigh?control===1:control===0;if(active){found.add(other);queue.push(other);}
+        const state=this._bridgeState(bridge,t,session);
+        if(state===SIGNAL_X||state===SIGNAL_Z){unknownBridge=true;continue;}
+        if(state===1){found.add(other);queue.push(other);}
       }
     }
     return {networks:found,unknownBridge};
@@ -246,7 +262,15 @@ class SignalEngine{
   }
   _resolveNetwork(networkId,t,session){
     if(session.memo.has(networkId))return session.memo.get(networkId);
-    if(session.visiting.has(networkId)){session.cycles.add(networkId);return session.guesses.get(networkId)??SIGNAL_Z;}
+    if(session.visiting.has(networkId)){
+      session.cycles.add(networkId);
+      const network=this.networks.get(networkId);
+      const bridgeControlCycle=session.bridgeControlNetworkStack?.some(frame=>frame.networks.has(networkId)||network?.ports.some(port=>{
+        const info=this.ports.get(port);return info?.module.id===frame.moduleId&&info.direction==='io';
+      }));
+      if(!bridgeControlCycle)session.signalCycles?.add(networkId);
+      return session.guesses.get(networkId)??SIGNAL_Z;
+    }
     session.visiting.add(networkId);
     const bridgeResolution=this._reachableNetworks(networkId,t,session),reachable=bridgeResolution.networks;for(const id of reachable)session.visiting.add(id);
     const driverPorts=new Set(),pulls=[];
@@ -288,11 +312,6 @@ class SignalEngine{
     if(module.type==='40106'&&/^osc[1-6]$/.test(port)){
       const channel=port.slice(3),cv=this._rawInput(module,`cv${channel}`,t,session);if(isUnknown(cv))return SIGNAL_X;const scale=isHighImpedance(cv)?1:.25+Math.max(0,Math.min(1,signalNumber(cv)))*1.75;
       return this._oscillatorSquare(`${module.id}.${port}`,t,module.params[port]*scale);
-    }
-    if(module.type==='4051'&&(port==='commonOut'||/^ch[0-7]Out$/.test(port))){
-      const selected=this._selected4051Channel(module,t,session);if(selected===SIGNAL_X)return SIGNAL_X;if(selected<0)return SIGNAL_Z;
-      if(port==='commonOut')return this._rawInput(module,`ch${selected}In`,t,session);
-      return +port.slice(2,3)===selected?this._rawInput(module,'commonIn',t,session):SIGNAL_Z;
     }
     if(module.type==='cvMixer'&&port==='out')return this._cvMixSignal(module,t,session);
     if(module.type==='audioMixer'&&port==='out')return this._audioMixSignal(module,t,session);
@@ -387,7 +406,6 @@ class SignalEngine{
     if(module.type==='4093'&&/^osc[A-D]$/.test(port)||module.type==='40106'&&/^osc[1-6]$/.test(port))return module.params[port];
     if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3);return module.params[`gain${channel}`]>0?this._frequency(`${module.id}.in${channel}`,visited,potential):0;}
     if(logicGateTypes.has(module.type)&&port==='out'){const inputs=module.type==='not'?['in']:['a','b'];return Math.min(1800,inputs.reduce((sum,inputName)=>sum+this._frequency(`${module.id}.${inputName}`,new Set(visited),potential),0));}
-    if(module.type==='4051'&&(port==='commonOut'||/^ch[0-7]Out$/.test(port))){const selected=this._selected4051Channel(module,0,{memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(),cycles:new Set(),contentions:new Set()});if(!Number.isInteger(selected)||selected<0)return 0;return port==='commonOut'?this._frequency(`${module.id}.ch${selected}In`,visited,potential):+port.slice(2,3)===selected?this._frequency(`${module.id}.commonIn`,visited,potential):0;}
     return 0;
   }
 }

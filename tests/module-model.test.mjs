@@ -413,35 +413,63 @@ test('CD40106 expone seis osciladores y aplica la misma modulación CV',()=>{
   assert.equal(model.signal('inverter.osc1',.03),0);
 });
 
-test('CD4051 multiplexa y demultiplexa el canal seleccionado; INHIBIT lo silencia',()=>{
+test('CD4051 conecta nueve jacks I/O en ambos sentidos y aísla con INHIBIT',()=>{
   const mux={id:'mux',type:'4051',params:{}};
-  const model=createModel([logic,mux]);
-  model.connect('logic.high','mux.selectA');
-  model.connect('logic.high','mux.selectB');
-  model.connect('logic.low','mux.selectC');
-  model.connect('logic.low','mux.inhibit');
-  model.connect('logic.high','mux.ch3In');
-  model.connect('logic.high','mux.commonIn');
-  assert.equal(model.signal('mux.commonOut',0),1);
-  assert.equal(model.signal('mux.ch3Out',0),1);
-  assert.equal(model.signal('mux.ch2Out',0),model.SIGNAL_Z,'Los canales no seleccionados quedan en alta impedancia');
-  model.connect('logic.high','mux.inhibit');
-  assert.equal(model.signal('mux.commonOut',.01),model.SIGNAL_Z);
-  assert.equal(model.signal('mux.ch3Out',.01),model.SIGNAL_Z);
+  const forward=createModel([logic,mux]);
+  for(const port of [...Array.from({length:8},(_,index)=>`mux.ch${index}`),'mux.common'])assert.equal(forward.engine.portInfo(port).direction,'io');
+  assert.equal(forward.engine.topologySnapshot().bridges.length,8,'Cada canal debe tener su propio puente potencial hacia COMMON');
+  forward.connect('logic.high','mux.selectA');forward.connect('logic.high','mux.selectB');
+  forward.connectNet('logic.high','mux.ch3');
+  assert.equal(forward.signal('mux.common',0),1,'El canal seleccionado debe conducir hacia COMMON');
+  assert.equal(forward.engine.diagnostics().status,'acyclic','Compartir un driver fijo entre selector y canal no debe informar feedback');
+  assert.equal(forward.signal('mux.ch2',0),forward.SIGNAL_Z,'Los canales no seleccionados quedan aislados');
+  forward.connect('logic.high','mux.inhibit');
+  assert.equal(forward.signal('mux.common',.01),forward.SIGNAL_Z,'INHIBIT HIGH abre la ruta seleccionada');
+  assert.equal(forward.signal('mux.ch3',.01),1,'El driver del canal conserva su propia red al inhibir');
+
+  const reverse=createModel([logic,{id:'mux',type:'4051',params:{}}]);
+  reverse.connect('logic.high','mux.selectA');reverse.connect('logic.high','mux.selectB');
+  reverse.connectNet('logic.high','mux.common');
+  assert.equal(reverse.signal('mux.ch3',0),1,'COMMON también debe conducir hacia el canal seleccionado');
+  assert.equal(reverse.signal('mux.ch2',0),reverse.SIGNAL_Z);
 });
 
-test('Los selectores del CD4051 usan umbral lógico y una señal Z cae al pull-down virtual',()=>{
+test('Los selectores del CD4051 usan umbral lógico y una red Z cae al pull-down virtual',()=>{
   const mux={id:'mux',type:'4051',params:{}};
   const zSource={id:'z',type:'4051',params:{}};
   const attenuator={id:'attenuator',type:'attenuator',params:{gain1:.25,gain2:.75,gain3:0,gain4:0}};
   const model=createModel([logic,attenuator,mux,zSource]);
   model.connect('logic.high','attenuator.in1');model.connect('logic.high','attenuator.in2');
-  model.connect('attenuator.out1','mux.selectA');model.connect('logic.high','mux.ch0In');model.connect('logic.low','mux.ch1In');
-  assert.equal(model.signal('mux.commonOut',0),1,'0,25 debe interpretarse como LOW y seleccionar I/O 0');
+  model.connect('attenuator.out1','mux.selectA');model.connectNet('logic.high','mux.ch0');model.connectNet('logic.low','mux.ch1');
+  assert.equal(model.signal('mux.common',0),1,'0,25 debe interpretarse como LOW y seleccionar I/O 0');
   model.connect('attenuator.out2','mux.selectA');
-  assert.equal(model.signal('mux.commonOut',.01),0,'0,75 debe interpretarse como HIGH y seleccionar I/O 1');
-  model.connect('logic.high','z.inhibit');model.connect('z.commonOut','mux.selectA');
-  assert.equal(model.signal('mux.commonOut',.02),1,'Una salida Z conectada a SELECT usa el estado LOW por defecto');
+  assert.equal(model.signal('mux.common',.01),0,'0,75 debe interpretarse como HIGH y seleccionar I/O 1');
+  model.connect('logic.high','z.inhibit');model.connect('z.common','mux.selectA');
+  assert.equal(model.signal('mux.common',.02),1,'Una red Z conectada a SELECT usa el estado LOW por defecto');
+});
+
+test('CD4051 propaga clocks por la ruta seleccionada en ambos sentidos',()=>{
+  const divider={id:'divider',type:'4040',params:{}},mux={id:'mux',type:'4051',params:{}};
+  const forward=createModel([clock,divider,mux]);
+  forward.connectNet('clock.out','mux.ch0');forward.connectNet('mux.common','divider.clock');
+  assert.equal(forward.freqOfOutput('mux.common'),10);
+  assert.equal(forward.signal('divider.q1',.01),0);assert.equal(forward.signal('divider.q1',.051),1);
+
+  const reverse=createModel([clock,{id:'divider',type:'4040',params:{}},{id:'mux',type:'4051',params:{}}]);
+  reverse.connectNet('clock.out','mux.common');reverse.connectNet('mux.ch0','divider.clock');
+  assert.equal(reverse.transitionFrequency('divider.clock'),10);
+  assert.equal(reverse.signal('divider.q1',.01),0);assert.equal(reverse.signal('divider.q1',.051),1);
+});
+
+test('CD4051 informa contención sólo cuando la ruta enfrentada está seleccionada',()=>{
+  const model=createModel([logic,{id:'mux',type:'4051',params:{}}]);
+  model.connectNet('logic.high','mux.ch0');model.connectNet('logic.low','mux.common');
+  assert.equal(model.signal('mux.ch0',0),model.SIGNAL_X);
+  assert.equal(model.signal('mux.common',0),model.SIGNAL_X);
+  assert.equal(model.engine.diagnostics().status,'contention');
+  model.connect('logic.high','mux.inhibit');
+  assert.equal(model.signal('mux.ch0',.01),1);
+  assert.equal(model.signal('mux.common',.01),0);
 });
 
 test('Los osciladores conservan fase cuando cambia la frecuencia',()=>{
@@ -522,4 +550,7 @@ test('La UI acepta jacks I/O como origen y destino de cables de red',()=>{
   assert.ok(appSource.includes("builderDipCore(module,'CD4066BE'"),'El CD4066 debe estar disponible como módulo DIP visual');
   assert.ok(appSource.includes("`a${index+1}`,`CH ${index+1} · A`,'io'"),'Los lados A del CD4066 deben renderizarse como I/O');
   assert.ok(appSource.includes("`b${index+1}`,`CH ${index+1} · B`,'io'"),'Los lados B del CD4066 deben renderizarse como I/O');
+  assert.ok(appSource.includes("builderJack(module,'common','COMMON I/O','io',true)"),'COMMON del CD4051 debe ser un único jack I/O');
+  assert.ok(appSource.includes("[`ch${index}`,`I/O ${index}`,'io']"),'Los ocho canales del CD4051 deben renderizarse como I/O');
+  assert.ok(!appSource.includes('commonOut')&&!appSource.includes('commonIn'),'La UI no debe conservar puertos duplicados del antiguo CD4051');
 });

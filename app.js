@@ -199,9 +199,9 @@ function builderAttenuator(module){
 }
 function builderModuleBody(module){
   if(module.type==='4051'){
-    const left=Array.from({length:8},(_,index)=>[`ch${index}In`,`I/O ${index} IN`]);left.push(['commonIn','COMMON IN']);
-    const right=Array.from({length:8},(_,index)=>[`ch${index}Out`,`I/O ${index} OUT`,'output']);right.push(['commonOut','COMMON OUT','output']);
-    const controls=`<div class="builder-dip-controls cols-4">${builderJack(module,'selectA','SELECT A')}${builderJack(module,'selectB','SELECT B')}${builderJack(module,'selectC','SELECT C')}${builderJack(module,'inhibit','INHIBIT')}</div>`;
+    const left=Array.from({length:4},(_,index)=>[`ch${index}`,`I/O ${index}`,'io']);
+    const right=Array.from({length:4},(_,index)=>[`ch${index+4}`,`I/O ${index+4}`,'io']);
+    const controls=`<div class="mux-common-io">${builderJack(module,'common','COMMON I/O','io',true)}</div><div class="builder-dip-controls cols-4">${builderJack(module,'selectA','SELECT A')}${builderJack(module,'selectB','SELECT B')}${builderJack(module,'selectC','SELECT C')}${builderJack(module,'inhibit','INHIBIT')}</div><div class="bilateral-note">CANAL SELECCIONADO ↔ COMMON · INHIBIT HIGH = Z</div>`;
     return builderDipCore(module,'CD4051BE','8-CHANNEL MUX / DEMUX','tone-4051',left,right,controls);
   }
   if(module.type==='4066'){
@@ -536,8 +536,6 @@ function outputDependsOn(outputId,targetId,visited=new Set()){
   else if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))inputs=['clock'];
   else if(module.type==='attenuator'&&/^out[1-4]$/.test(port))inputs=[`in${port.slice(3)}`];
   else if(logicGateTypes.has(module.type)&&port==='out')inputs=module.type==='not'?['in']:['a','b'];
-  else if(module.type==='4051'&&port==='commonOut')inputs=Array.from({length:8},(_,index)=>`ch${index}In`);
-  else if(module.type==='4051'&&/^ch[0-7]Out$/.test(port))inputs=['commonIn'];
   else if(module.type==='cvMixer'&&port==='out')inputs=Array.from({length:8},(_,index)=>`in${index+1}`);
   else if(module.type==='audioMixer'&&port==='out')inputs=Array.from({length:6},(_,index)=>`in${index+1}`);
   return inputs.some(input=>outputDependsOn(connectionFor(`${module.id}.${input}`),targetId,visited));

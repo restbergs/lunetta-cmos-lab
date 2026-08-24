@@ -200,6 +200,11 @@ No es 1 V/oct y no pretende seguimiento tonal calibrado.
 
 ### CD4051
 
+Jacks bidireccionales:
+
+- `ch0` a `ch7`;
+- `common`.
+
 Entradas de control:
 
 - `selectA`, peso 1;
@@ -207,17 +212,9 @@ Entradas de control:
 - `selectC`, peso 4;
 - `inhibit`, activo en HIGH.
 
-Ruta multiplexor:
+El canal elegido y `common` quedan unidos como una misma red con conducción en ambos sentidos. Los otros siete canales permanecen aislados. Con Inhibit HIGH se abren las ocho rutas. Un jack sin driver se resuelve como `Z`; dos drivers incompatibles enfrentados por la ruta activa producen `X`.
 
-- `ch0In` a `ch7In`;
-- `commonOut`.
-
-Ruta demultiplexor:
-
-- `commonIn`;
-- `ch0Out` a `ch7Out`.
-
-Con Inhibit HIGH todas las salidas modeladas quedan en alta impedancia `Z`. También quedan en `Z` los canales no seleccionados. Las entradas de selección e Inhibit sin cable usan LOW virtual, por lo que se selecciona el canal 0.
+Las entradas de selección e Inhibit sin cable usan LOW virtual, por lo que se selecciona el canal 0. El puente conserva clocks y valores continuos/CV, pero no modela `R_ON`, fuga, capacitancia, alimentación analógica ni distorsión del integrado físico.
 
 ### CD4066
 
@@ -250,14 +247,14 @@ Tiene seis entradas y seis niveles. Convierte señales lógicas 0–1 a bipolare
 La base arquitectónica ya está implementada:
 
 1. `UnionFind` compila los cables en redes físicas indexadas.
-2. Los puertos declarativos soportan `input`, `output` e `io`; `switch` y `4066` ya tienen puentes bidireccionales internos utilizables por pruebas y futuros módulos visuales.
+2. Los puertos declarativos soportan `input`, `output` e `io`; CD4051 y CD4066 usan puentes bidireccionales internos sobre la misma resolución de redes.
 3. La resolución de red aplica `Z`, pulls débiles, múltiples drivers compatibles y contención `X`.
 4. `EventQueue` ordena eventos por tiempo, prioridad e inserción. Reset tiene prioridad sobre flancos de clock simultáneos.
 5. Los lazos combinacionales se iteran hasta converger. Un lazo estable informa `stable-feedback`; uno sin solución estable entrega `X` e informa `unstable`.
 6. El runtime no se serializa con módulos/templates y se sincroniza por contextos `visual`, `audio` y `analyzer`.
 7. Hay cache por contexto/instante/puerto y la inferencia de frecuencia queda como metadato auxiliar para muestrear flancos, no como valor lógico.
 
-La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. El CD4066 visible ya está construido sobre estos puentes de red y puede conmutar clocks sin perder flancos. La siguiente capa puede construir el 4051 real, matrices y Rungler sobre la misma infraestructura. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
+La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. CD4051 y CD4066 están construidos sobre estos puentes de red y pueden conmutar clocks sin perder flancos. La siguiente capa puede construir matrices y Rungler sobre la misma infraestructura. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
 
 ## Transporte global
 
@@ -370,7 +367,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - regresión `Clock → 4040 → 4017 Q → gate 4093`, independiente del orden visual;
 - gate y CV del CD4093;
 - seis canales y CV del CD40106;
-- mux/demux, umbral y alta impedancia del CD4051;
+- nueve jacks I/O, mux/demux bilateral, umbral, clocks, `Z` y contención `X` del CD4051;
 - cuatro switches independientes, conducción bilateral, clocks, CV, aislamiento `Z` y contención `X` del CD4066;
 - salida HIGH del 4093 cuando su gate está cerrado;
 - continuidad de fase al cambiar la frecuencia de un oscilador;
@@ -399,7 +396,8 @@ Después de cambios en UI:
 13. Confirmar que `base` aparece sin cargar módulos; cargarlo y verificar Clock + CD4040 + Audio Mixer en Protoboard 1. Luego guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
-16. Revisar errores de consola.
+16. Agregar un CD4051; comprobar sus nueve jacks I/O, seleccionar canales en ambos sentidos, inhibir la ruta y pasar un clock.
+17. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 

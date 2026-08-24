@@ -8,7 +8,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - CD4017 stateful: 10 pasos Q0–Q9, reset asíncrono, Clock Enable/Inhibit y Carry Out.
 - CD4093: cuatro osciladores/gates simplificados con rangos AUDIO/LFO y una entrada CV por canal.
 - CD40106: seis osciladores Schmitt RC independientes con rangos AUDIO/LFO, todos con CV.
-- CD4051: multiplexor/demultiplexor digital 8:1 con selectores A/B/C, inhibit y conexiones I/O explícitas.
+- CD4051: multiplexor/demultiplexor bilateral 8:1 con nueve jacks I/O reales, selectores A/B/C e Inhibit.
 - CD4066: cuatro switches bilaterales independientes con jacks I/O, control HIGH y aislamiento `Z` en LOW.
 - Fuente de lógica fija con salidas `+ HIGH` y `– LOW` para polarizar entradas.
 - Módulo de cuatro pulsadores momentáneos con salidas independientes y switch común de resistencia pull-down/pull-up.
@@ -58,6 +58,12 @@ El modelo conserva estado y flancos lógicos, pero no simula tensiones, tiempos 
 
 El audio y los indicadores de salida comparten una misma línea de tiempo de simulación. El 4017 interpola los flancos ocurridos entre cuadros de animación y, durante la reproducción, los LEDs se presentan compensando la latencia informada por Web Audio. Así, un paso conectado al gate de un 4093 abre ese oscilador durante el mismo paso visible.
 
+## Modelo educativo del CD4051
+
+El módulo expone ocho jacks de canal `I/O 0`–`I/O 7` y un único `COMMON I/O`. A/B/C eligen qué canal queda unido a Common; la ruta seleccionada conduce en ambos sentidos y puede transportar lógica, CV o clocks. Los otros siete canales quedan aislados.
+
+`INHIBIT` HIGH abre todas las rutas. A/B/C e Inhibit usan pull-down virtual, por lo que un chip sin controles conectados selecciona el canal 0. Si la ruta activa une drivers incompatibles, ambos extremos muestran `X`. El modelo no simula resistencia de encendido, fuga, capacitancia, alimentación analógica ni distorsión del integrado físico.
+
 ## Modelo de señales y analizador
 
 Las redes pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`), contención/desconocido (`X`) o un valor continuo normalizado. Una red sin driver usa sus pulls virtuales o queda en `Z`; varios drivers iguales son compatibles y valores opuestos generan `X`. El CD4051 queda en `Z` cuando está inhibido o cuando una ruta no está seleccionada. Un oscilador NAND del 4093 detenido con gate LOW reposa en HIGH.
@@ -70,7 +76,7 @@ El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. 
 
 La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X`. Los eventos se ordenan por tiempo y prioridad, y el feedback combinacional se itera hasta converger: los lazos estables conservan su resultado y los inestables muestran `X` en vez de transformarse silenciosamente en LOW.
 
-La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. El CD4066 visual ya usa esta infraestructura; la misma base queda disponible para el 4051 real, matrices y Rungler.
+La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. CD4051 y CD4066 ya usan esta infraestructura; la misma base queda disponible para matrices y Rungler.
 
 ## Modelo educativo del CD4066
 
