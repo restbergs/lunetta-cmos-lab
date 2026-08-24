@@ -21,6 +21,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Transporte global para pausar, continuar y reiniciar en fase cero toda la simulación sin alterar el patch.
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
+- Template inicial `base` disponible sin cargar el canvas: contiene Variable Clock, CD4040 y Audio Mixer en la Protoboard 1.
 - Templates propios V6 persistentes con placas, módulos, posiciones, controles, cables y señales observadas.
 - Gestión de templates con carga y eliminación confirmada en dos pasos; borrar uno cargado conserva el patch abierto como estado sin guardar.
 - CD4051, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
@@ -58,23 +59,17 @@ El audio y los indicadores de salida comparten una misma línea de tiempo de sim
 
 ## Modelo de señales y analizador
 
-Las salidas pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`) o un valor continuo normalizado. Una entrada lógica interpreta valores mayores a `0,5` como HIGH; una señal `Z` cae al pull virtual definido por esa entrada. El CD4051 queda en `Z` cuando está inhibido o cuando una ruta no está seleccionada. Un oscilador NAND del 4093 detenido con gate LOW reposa en HIGH, como corresponde a esa configuración.
+Las redes pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`), contención/desconocido (`X`) o un valor continuo normalizado. Una red sin driver usa sus pulls virtuales o queda en `Z`; varios drivers iguales son compatibles y valores opuestos generan `X`. El CD4051 queda en `Z` cuando está inhibido o cuando una ruta no está seleccionada. Un oscilador NAND del 4093 detenido con gate LOW reposa en HIGH.
 
 Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch.
 
-## Preparación del motor para la Etapa 2
+## Motor de señales — Etapa 1.5
 
-El motor actual es consistente para el alcance unidireccional de V1: cada entrada admite una sola fuente, la evaluación recursiva mantiene runtimes separados para visual/audio/analizador, los contadores reaccionan a flancos y `Z` representa alta impedancia. Esa arquitectura no debe extenderse directamente a switches analógicos bidireccionales y feedback general.
+El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, eventos y caches permanecen en un runtime independiente.
 
-Antes de implementar un 4051/4066 real, matrices o Rungler conviene realizar una Etapa 1.5 interna, sin cambiar el formato visual del laboratorio:
+La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X`. Los eventos se ordenan por tiempo y prioridad, y el feedback combinacional se itera hasta converger: los lazos estables conservan su resultado y los inestables muestran `X` en vez de transformarse silenciosamente en LOW.
 
-1. Compilar cables y puertos en redes eléctricas indexadas, con puertos `input`, `output` e `I/O`, en vez de buscar conexiones dirigidas durante cada muestra.
-2. Resolver todos los drivers de una red: sin driver → `Z`/pull; drivers compatibles → valor; conflicto → estado `X` y advertencia educativa.
-3. Sustituir el límite recursivo que hoy devuelve LOW por un evaluador de eventos/flancos y una convergencia acotada para feedback combinacional. Un lazo inestable debe mostrarse como `X`/`UNSTABLE`, nunca convertirse silenciosamente en LOW.
-4. Separar el motor de simulación del DOM, centralizar definiciones de puertos y módulos, e indexar `moduleById`, red por puerto y dependencias. La frecuencia derivada debe quedar como metadato para UI, no como segunda lógica de simulación.
-5. Agregar pruebas de alta impedancia, contención, switches bidireccionales, feedback estable/inestable, orden de eventos y ripple.
-
-La migración a `AudioWorklet` puede esperar hasta después de ese cambio semántico. El punto de corte recomendado es completar esta Etapa 1.5 antes de hacer “real” el 4051 o sumar el 4066; así ambos se implementan una sola vez sobre el modelo de redes correcto.
+La interfaz actual sigue ofreciendo patch salida → entrada y un cable por entrada para preservar la experiencia V1. La capacidad interna para redes bidireccionales, múltiples drivers y switches ya queda disponible para implementar después el 4051 real, 4066, matrices y Rungler.
 
 ## Transporte de simulación
 
@@ -94,7 +89,7 @@ Luego abrir http://localhost:8080
 
 ## Verificación
 
-El modelo lógico tiene pruebas automáticas para Fixed Logic, pulsadores con pull-up/pull-down, atenuador cuádruple, compuertas AND/OR/NOT/NAND/XOR, clock, CD4040, CD4017, CD4093, CD40106, CD4051, mixer CV y mixer de audio:
+El modelo tiene pruebas automáticas para redes bidireccionales, `Z/X`, pulls, múltiples drivers, feedback, eventos y todos los módulos actuales:
 
 ```bash
 node --test tests/module-model.test.mjs

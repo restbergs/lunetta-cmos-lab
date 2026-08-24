@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Lunetta CMOS Lab</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css?v=27" />
+  <link rel="stylesheet" href="styles.css?v=28" />
 </head>
 <body>
   <div class="app-shell">
@@ -84,7 +84,7 @@
           <div class="scope-toolbar"><span>ANALIZADOR LÓGICO</span><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button></div>
           <canvas id="scope" width="470" height="156"></canvas>
           <div id="scopeTraces" class="scope-traces" aria-label="Señales observadas"></div>
-          <div class="scope-meta"><span>VENTANA 600 ms · LOW / HIGH / Z</span><span id="scopeLabel">SIN SEÑAL</span></div>
+          <div class="scope-meta"><span>VENTANA 600 ms · LOW / HIGH / Z / X</span><span id="scopeLabel">SIN SEÑAL</span></div>
         </div>
       </div>
 
@@ -93,6 +93,7 @@
     </main>
   </div>
 
-  <script src="app.js?v=26"></script>
+  <script src="signal-engine.js?v=1"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>

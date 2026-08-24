@@ -12,8 +12,9 @@ No es SPICE. No modela voltajes reales, tolerancias, propagación, consumo, umbr
 
 - `index.html`: estructura de la aplicación y controles principales.
 - `styles.css`: aspecto del laboratorio, módulos, jacks y cables.
-- `app.js`: estado, render del builder, patching, modelos lógicos, audio, transporte y templates.
-- `tests/module-model.test.mjs`: pruebas del modelo de todos los módulos.
+- `signal-engine.js`: motor independiente, definiciones de puertos, redes, resolución, eventos y runtimes.
+- `app.js`: estado de interfaz, render del builder, patching, audio, transporte y templates.
+- `tests/module-model.test.mjs`: pruebas del motor, redes y modelos de todos los módulos.
 - `README.md`: guía breve para usuarios y ejecución local.
 
 La aplicación no usa framework ni dependencias de producción. Se sirve como archivos estáticos.
@@ -92,13 +93,13 @@ Los módulos Variable Clock, CD4093 y CD40106 guardan `params.lfoMode`. En AUDIO
 
 ## Puertos y modelo lógico
 
-Todos los puertos dinámicos usan el formato `idDeModulo.nombreDePuerto`. `dynamicPortInfo()` resuelve el módulo y el puerto. `signal(id, t)` devuelve una señal normalizada y `freqOfOutput(id)` informa su frecuencia cuando puede calcularse.
+Todos los puertos usan `idDeModulo.nombreDePuerto`. `signal-engine.js` los declara como `input`, `output` o `io`, con dominio lógico/continuo/audio y pull virtual. `SignalEngine.setPatch()` compila módulos y cables únicamente cuando cambia la topología y mantiene índices `moduleById`, puerto → red, drivers, pulls y puentes bidireccionales.
 
-El modelo distingue LOW (`0`), HIGH (`1`) y alta impedancia (`SIGNAL_Z`), además de valores continuos para CV y audio. `logicLevel()` aplica un umbral común `> 0.5`; `dynamicInput()` resuelve `Z` al pull virtual de la entrada, mientras `dynamicInputSignal()` conserva `Z` en rutas que deben quedar eléctricamente abiertas.
+El modelo distingue LOW (`0`), HIGH (`1`), alta impedancia (`SIGNAL_Z`) y estado desconocido/contención (`SIGNAL_X`), además de valores continuos. Una red sin drivers usa sus pulls o queda en `Z`; drivers compatibles comparten valor y drivers incompatibles producen `X`. Los jacks y el analizador muestran `X` explícitamente.
 
-`oscillatorRuntime` conserva fase por contexto. Un cambio de frecuencia, rango o CV integra primero el tramo transcurrido con la frecuencia anterior y continúa desde esa fase, en vez de recalcular `t × frecuencia`. `counter4040Runtime` avanza con flancos descendentes; `counter4017Runtime`, con flancos ascendentes.
+Los cables continúan serializados en `state.userCables`, pero el motor los interpreta como uniones de red, no como búsquedas recursivas dirigidas. La UI de V1 todavía limita el gesto de patch a salida → entrada y reemplaza el cable previo de esa entrada; esa restricción de interfaz no existe dentro del motor.
 
-Las conexiones sólo existen en `state.userCables` como pares `[salida, entrada]`.
+El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4017, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y el CD4017 con ascendentes.
 
 ### Fixed Logic
 
@@ -230,21 +231,19 @@ Cada canal no es un paso independiente: todos se mezclan en la misma salida.
 
 Tiene seis entradas y seis niveles. Convierte señales lógicas 0–1 a bipolares −1…1, suma los canales y aplica saturación suave con `tanh`. Una salida de otro Audio Mixer ya se considera bipolar.
 
-## Corte arquitectónico antes de la Etapa 2
+## Etapa 1.5 — base del motor para la Etapa 2
 
-El motor vigente usa cables dirigidos `[output, input]`, busca la fuente de cada entrada en `state.userCables` y evalúa recursivamente desde una salida. Es consistente para V1 porque existe un solo driver por entrada, los módulos son unidireccionales y los runtimes stateful están separados por contexto. `SIGNAL_Z` representa alta impedancia, pero todavía no existe una red que resuelva varios drivers ni un estado `X` para contención.
+La base arquitectónica ya está implementada:
 
-No implementar el 4051 bidireccional real, 4066, matrices o Rungler directamente sobre este esquema. Primero hacer una Etapa 1.5 interna:
+1. `UnionFind` compila los cables en redes físicas indexadas.
+2. Los puertos declarativos soportan `input`, `output` e `io`; `switch` y `4066` ya tienen puentes bidireccionales internos utilizables por pruebas y futuros módulos visuales.
+3. La resolución de red aplica `Z`, pulls débiles, múltiples drivers compatibles y contención `X`.
+4. `EventQueue` ordena eventos por tiempo, prioridad e inserción. Reset tiene prioridad sobre flancos de clock simultáneos.
+5. Los lazos combinacionales se iteran hasta converger. Un lazo estable informa `stable-feedback`; uno sin solución estable entrega `X` e informa `unstable`.
+6. El runtime no se serializa con módulos/templates y se sincroniza por contextos `visual`, `audio` y `analyzer`.
+7. Hay cache por contexto/instante/puerto y la inferencia de frecuencia queda como metadato auxiliar para muestrear flancos, no como valor lógico.
 
-1. Definiciones declarativas de módulos y puertos con dirección `input` / `output` / `io`, dominio lógico/continuo y pull por defecto.
-2. Topología compilada al cambiar el patch: `moduleById`, red por puerto, lista de drivers y adyacencias. No recorrer cables/módulos por cada muestra.
-3. Resolución de red explícita para `Z`, pulls, valores compatibles y contención `X`.
-4. Cola de eventos para flancos y convergencia acotada para lazos combinacionales. El límite de profundidad no debe convertir un feedback inestable silenciosamente en LOW.
-5. Un objeto de motor independiente del DOM, con estado runtime separado del patch serializable y memoización por contexto/instante/puerto.
-6. Convertir `dynamicFrequency` en metadato de análisis; la simulación stateful debe depender de eventos/flancos, no de una segunda inferencia de frecuencia.
-7. Pruebas específicas para switches bidireccionales, alta impedancia, dos drivers, feedback estable/inestable, orden de eventos y ripple.
-
-`AudioWorklet` es una optimización posterior: primero debe quedar definida la semántica de redes y luego migrarse el procesamiento de audio sin duplicarla.
+La Etapa 2 puede construir el 4051 real, 4066, matrices y Rungler sobre estas redes. Aún falta decidir la representación visual de jacks `io` y cuándo permitir múltiples cables desde la UI. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
 
 ## Transporte global
 
@@ -264,7 +263,7 @@ La fuente de tiempo canónica es `simulationTime()`.
 
 - lleva el tiempo canónico a cero;
 - reinicia los runtimes de osciladores, CD4040 y CD4017;
-- vacía caches de mixer CV y cuadros visuales diferidos;
+- vacía caches de muestras y cuadros visuales diferidos;
 - realinea el audio;
 - conserva módulos, cables, controles y el estado pausado/activo.
 
@@ -325,6 +324,8 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 
 No hay migraciones de templates antiguos. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
 
+En el primer arranque se crea una sola vez el template `base`. Conserva las cuatro protoboards y coloca Variable Clock (`u1`), CD4040 (`u2`) y Audio Mixer (`u3`) en la Protoboard 1, sin cables. La siembra no carga el template ni altera el laboratorio vacío. Después se comporta como cualquier template del usuario: puede sobrescribirse o eliminarse y no reaparece tras borrarlo, salvo que se limpie completamente el almacenamiento local del sitio.
+
 La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible aunque crezca la cantidad de módulos. `renderTemplateOptions()` deshabilita `CARGAR`, `ELIMINAR TEMPLATE` y el selector cuando no hay estados guardados. El borrado requiere dos clics sobre el mismo nombre: el primero arma `CONFIRMAR BORRADO` y el segundo elimina definitivamente el registro de `localStorage`. Si era el template cargado, el patch permanece abierto y pasa a estado sin guardar.
 
 ## Verificación automática
@@ -332,16 +333,22 @@ La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible
 Ejecutar:
 
 ```bash
+node --check signal-engine.js
 node --check app.js
 node --test tests/module-model.test.mjs
 ```
 
-Las pruebas importan directamente la sección del modelo de señales de `app.js`; no duplican sus fórmulas. Cubren:
+Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. Cubren:
 
 - Fixed Logic y Variable Clock;
 - cuatro pulsadores con pull-down/pull-up;
 - cuatro atenuadores independientes;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
+- topología indexada y conducción bidireccional;
+- `Z`, pulls, drivers compatibles y contención `X`;
+- feedback estable e inestable;
+- prioridad de eventos y propagación ordenada;
+- separación entre runtime y patch serializable;
 - divisiones, Reset HIGH, pull-down virtual y conteo por flanco descendente del CD4040;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
 - regresión `Clock → 4040 → 4017 Q → gate 4093`, independiente del orden visual;
@@ -372,7 +379,7 @@ Después de cambios en UI:
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`.
-13. Guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
+13. Confirmar que `base` aparece sin cargar módulos; cargarlo y verificar Clock + CD4040 + Audio Mixer en Protoboard 1. Luego guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Revisar errores de consola.
 

@@ -5,34 +5,31 @@ import vm from 'node:vm';
 
 const appUrl=new URL('../app.js',import.meta.url);
 const appSource=fs.readFileSync(appUrl,'utf8');
+const engineSource=fs.readFileSync(new URL('../signal-engine.js',import.meta.url),'utf8');
 const stylesSource=fs.readFileSync(new URL('../styles.css',import.meta.url),'utf8');
-const modelStart=appSource.indexOf('const counter4017Runtime');
-const modelEnd=appSource.indexOf('function escapeHtml');
-
-assert.notEqual(modelStart,-1,'No se encontró el comienzo del modelo de señales');
-assert.notEqual(modelEnd,-1,'No se encontró el final del modelo de señales');
 
 function createModel(modules){
   const connections=[];
-  const context={builder:{modules:structuredClone(modules)},connections};
-  vm.createContext(context);
-  vm.runInContext(`
-    function connectionFor(input){
-      return [...connections].reverse().find(cable=>cable[1]===input)?.[0]||null;
-    }
-    ${appSource.slice(modelStart,modelEnd)}
-    globalThis.model={signal,freqOfOutput,withSignalContext,reset4017Runtime,resetSignalRuntime,setMomentaryButton,clearMomentaryButtonRuntime,SIGNAL_Z};
-  `,context);
+  const context={};vm.createContext(context);vm.runInContext(engineSource,context);
+  const modelModules=structuredClone(modules),engine=new context.LunettaSignalEngine.SignalEngine();
+  const sync=()=>engine.setPatch(modelModules,connections);sync();
   const connect=(from,to)=>{
     const previous=connections.findIndex(cable=>cable[1]===to);
     if(previous>=0)connections.splice(previous,1);
-    connections.push([from,to]);
+    connections.push([from,to]);sync();
   };
+  const connectNet=(from,to)=>{connections.push([from,to]);sync();};
   const disconnect=to=>{
     const index=connections.findIndex(cable=>cable[1]===to);
-    if(index>=0)connections.splice(index,1);
+    if(index>=0)connections.splice(index,1);sync();
   };
-  return {...context.model,connect,disconnect,modules:context.builder.modules};
+  return {
+    signal:(id,t)=>engine.signal(id,t),freqOfOutput:id=>engine.frequency(id),withSignalContext:(name,callback)=>engine.withContext(name,callback),
+    reset4017Runtime:contextName=>engine.resetRuntime(contextName),resetSignalRuntime:contextName=>engine.resetRuntime(contextName),
+    setMomentaryButton:(port,pressed)=>engine.setMomentaryButton(port,pressed),clearMomentaryButtonRuntime:id=>engine.clearMomentaryButtons(id),
+    SIGNAL_Z:context.LunettaSignalEngine.SIGNAL_Z,SIGNAL_X:context.LunettaSignalEngine.SIGNAL_X,
+    EventQueue:context.LunettaSignalEngine.EventQueue,connect,connectNet,disconnect,modules:modelModules,connections,engine
+  };
 }
 
 function createKnobMath(){
@@ -104,6 +101,91 @@ test('AND, OR, NOT, NAND y XOR implementan sus tablas de verdad sin osciladores'
 
   model.connect('clock.out','and.a');
   assert.equal(model.freqOfOutput('and.out'),10);
+});
+
+test('La topología compila cables en redes indexadas y permite un switch bidireccional',()=>{
+  const bridge={id:'bridge',type:'switch',params:{}};
+  const model=createModel([logic,bridge]);
+  model.connectNet('logic.high','bridge.a');
+  model.connect('logic.high','bridge.enable');
+
+  const topology=model.engine.topologySnapshot();
+  assert.ok(topology.networks.some(network=>network.ports.includes('logic.high')&&network.ports.includes('bridge.a')));
+  assert.equal(topology.bridges.length,1);
+  assert.equal(model.signal('bridge.b',0),1,'El switch activo debe conducir en sentido A → B');
+
+  model.disconnect('bridge.enable');
+  model.connect('logic.low','bridge.enable');
+  assert.equal(model.signal('bridge.b',.01),model.SIGNAL_Z,'El switch abierto debe aislar ambas redes');
+
+  const reverse=createModel([logic,{id:'bridge',type:'switch',params:{}}]);
+  reverse.connectNet('logic.high','bridge.b');reverse.connect('logic.high','bridge.enable');
+  assert.equal(reverse.signal('bridge.a',0),1,'El mismo switch debe conducir también en sentido B → A');
+});
+
+test('Las redes resuelven Z, pulls, drivers compatibles y contención X',()=>{
+  const inverter={id:'inverter',type:'not',params:{}};
+  const model=createModel([logic,inverter]);
+  assert.equal(model.signal('inverter.out',0),1,'El pull-down virtual debe resolver una entrada libre a LOW');
+
+  model.connectNet('logic.high','inverter.in');
+  model.connectNet('logic.low','inverter.in');
+  assert.equal(model.signal('inverter.in',.01),model.SIGNAL_X);
+  assert.equal(model.signal('inverter.out',.01),model.SIGNAL_X,'Una compuerta no debe ocultar la contención de su entrada');
+  assert.equal(model.engine.diagnostics().status,'contention');
+
+  const compatible=createModel([logic,{id:'logic2',type:'logic',params:{}},{id:'gate',type:'and',params:{}}]);
+  compatible.connectNet('logic.high','gate.a');compatible.connectNet('logic2.high','gate.a');compatible.connect('logic.high','gate.b');
+  assert.equal(compatible.signal('gate.out',0),1,'Dos drivers HIGH compatibles deben resolver HIGH');
+});
+
+test('El feedback combinacional distingue lazos estables e inestables',()=>{
+  const stable=createModel([logic,{id:'gate',type:'or',params:{}}]);
+  stable.connectNet('gate.out','gate.a');stable.connect('logic.high','gate.b');
+  assert.equal(stable.signal('gate.out',0),1);
+  assert.equal(stable.engine.diagnostics().status,'stable-feedback');
+
+  const unstable=createModel([{id:'inverter',type:'not',params:{}}]);
+  unstable.connectNet('inverter.out','inverter.in');
+  assert.equal(unstable.signal('inverter.out',0),unstable.SIGNAL_X);
+  assert.equal(unstable.engine.diagnostics().status,'unstable');
+  unstable.engine.resetRuntime();
+  assert.equal(unstable.engine.diagnostics().status,'idle');
+});
+
+test('La cola de eventos respeta prioridad y orden de inserción',()=>{
+  const model=createModel([]),queue=new model.EventQueue(),events=[];
+  queue.schedule(1,10,()=>events.push('clock-1'));
+  queue.schedule(1,0,()=>events.push('reset'));
+  queue.schedule(1,10,()=>events.push('clock-2'));
+  queue.drain(1);
+  assert.deepEqual(events,['reset','clock-1','clock-2']);
+});
+
+test('La propagación ordena Clock → 4040 → 4017 dentro del mismo instante lógico',()=>{
+  const divider={id:'divider',type:'4040',params:{}},counter={id:'counter',type:'4017',params:{}};
+  const model=createModel([clock,divider,counter]);
+  model.connect('clock.out','divider.clock');model.connect('divider.q1','counter.clock');
+  assert.equal(model.signal('counter.q0',.01),1);
+  assert.equal(model.signal('counter.q1',.051),1,'El flanco de Q1 debe llegar al 4017 después de actualizar el 4040');
+});
+
+test('El runtime stateful permanece fuera del patch serializable',()=>{
+  const divider={id:'divider',type:'4040',params:{}},model=createModel([clock,divider]);
+  const serializedBefore=JSON.stringify(model.modules);model.connect('clock.out','divider.clock');model.signal('divider.q1',.051);
+  assert.equal(JSON.stringify(model.modules),serializedBefore);
+  assert.ok(model.engine.runtimeSnapshot().counter4040>0);
+  assert.ok(!('runtime' in model.modules[1]));
+});
+
+test('Reemplazar el patch actualiza referencias sin recompilar una topología idéntica',()=>{
+  const model=createModel([{id:'buttons',type:'buttons',params:{pullUp:false}}]),version=model.engine.topologySnapshot().version;
+  assert.equal(model.signal('buttons.out1',.04),0);
+  const replacement=[{id:'buttons',type:'buttons',params:{pullUp:true}}];
+  assert.equal(model.engine.setPatch(replacement,model.connections),false);
+  assert.equal(model.engine.topologySnapshot().version,version);
+  assert.equal(model.signal('buttons.out1',.04),1,'La cache debe invalidarse al reemplazar los objetos del patch');
+  assert.equal(model.engine.portInfo('buttons.out1').module,replacement[0]);
 });
 
 test('El módulo de cuatro pulsadores invierte su estado entre pull-down y pull-up',()=>{
@@ -367,4 +449,12 @@ test('El SVG de cables conserva coordenadas 1:1 dentro del canvas desplazable',(
   assert.ok(!rule.includes('width:100%'),'CSS no debe comprimir el ancho total del SVG al viewport');
   assert.ok(!rule.includes('height:100%'),'CSS no debe comprimir la altura total del SVG al viewport');
   assert.ok(appSource.includes("svg.setAttribute('width',w);svg.setAttribute('height',h)"),'drawCables debe dimensionar el SVG con todo el contenido desplazable');
+});
+
+test('El template default base se siembra sin alterar el laboratorio vacío',()=>{
+  assert.ok(appSource.includes("name:'base'"));
+  assert.ok(appSource.includes("{id:'u1',type:'clock',boardId:'proto-1'"));
+  assert.ok(appSource.includes("{id:'u2',type:'4040',boardId:'proto-1'"));
+  assert.ok(appSource.includes("{id:'u3',type:'audioMixer',boardId:'proto-1'"));
+  assert.ok(appSource.includes("ensureDefaultTemplates();renderTemplateOptions('base');resetLab({record:false})"),'La siembra debe ocurrir antes de mostrar templates pero el canvas debe reiniciarse vacío');
 });
