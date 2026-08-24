@@ -44,6 +44,16 @@ function createKnobMath(){
   return context.knobs;
 }
 
+function createFrequencyRangeMath(){
+  const start=appSource.indexOf('const oscillatorFrequencyRanges');
+  const end=appSource.indexOf('function builderKnob');
+  assert.notEqual(start,-1,'No se encontró la definición de rangos de oscilador');
+  assert.notEqual(end,-1,'No se encontró el final de los helpers de rango');
+  const context={};vm.createContext(context);
+  vm.runInContext(`${appSource.slice(start,end)}globalThis.ranges={oscillatorFrequencyRanges,oscillatorFrequencyRange,oscillatorFrequencyParams,mapFrequencyRange,formatFrequency};`,context);
+  return context.ranges;
+}
+
 const logic={id:'logic',type:'logic',params:{}};
 const clock={id:'clock',type:'clock',params:{freq:10,shape:.5}};
 
@@ -139,7 +149,7 @@ test('El atenuador cuádruple regula cuatro señales sin mezclarlas',()=>{
   assert.ok(Math.abs(Math.abs(audioHigh)-Math.abs(audioLow))<1e-12);
 });
 
-test('CD4040 divide el clock por potencias de dos',()=>{
+test('CD4040 divide en flancos descendentes, como el chip CMOS',()=>{
   const divider={id:'divider',type:'4040',params:{}};
   const model=createModel([clock,divider]);
   model.connect('clock.out','divider.clock');
@@ -147,8 +157,24 @@ test('CD4040 divide el clock por potencias de dos',()=>{
   assert.equal(model.freqOfOutput('divider.q6'),10/64);
   assert.equal(model.freqOfOutput('divider.q10'),10/1024);
   assert.equal(model.signal('divider.q1',.01),0,'Comienza en cero antes del primer flanco completo');
-  assert.equal(model.signal('divider.q1',.101),1,'Q1 cambia con el primer flanco ascendente posterior al inicio');
-  assert.equal(model.signal('divider.q1',.201),0,'Q1 conserva fase y vuelve a LOW en el siguiente flanco');
+  assert.equal(model.signal('divider.q1',.051),1,'Q1 cambia con el primer flanco descendente posterior al inicio');
+  assert.equal(model.signal('divider.q1',.151),0,'Q1 conserva fase y vuelve a LOW en el siguiente flanco descendente');
+});
+
+test('CD4040 aplica Reset asíncrono activo en HIGH y pull-down virtual',()=>{
+  const divider={id:'divider',type:'4040',params:{}};
+  const model=createModel([logic,clock,divider]);
+  model.connect('clock.out','divider.clock');
+
+  model.signal('divider.q1',.01);
+  assert.equal(model.signal('divider.q1',.051),1,'RESET sin cable debe comportarse como LOW');
+  model.connect('logic.high','divider.reset');
+  assert.equal(model.signal('divider.q1',.06),0,'RESET HIGH debe borrar el contador inmediatamente');
+  assert.equal(model.signal('divider.q10',.151),0,'Mientras RESET siga HIGH todos los taps deben quedar en LOW');
+
+  model.disconnect('divider.reset');
+  model.signal('divider.q1',.16);
+  assert.equal(model.signal('divider.q1',.251),1,'Al liberar RESET el siguiente flanco descendente debe volver a contar');
 });
 
 test('CD4017 cuenta flancos, inhibe en HIGH, resetea en HIGH y genera Carry Out',()=>{
@@ -304,10 +330,19 @@ test('Mixer CV suma ocho entradas atenuadas y el mixer de audio mezcla en bipola
   assert.equal(model.signal('audio.out',.01),0);
 });
 
-test('Todos los controles de frecuencia visibles declaran 1–1800 Hz',()=>{
-  assert.ok(appSource.includes("builderKnob(module,'freq','FREQ',1,1800)"));
-  assert.ok(appSource.includes('builderKnob(module,`osc${channel}`,`OSC ${channel}`,1,1800)'));
-  assert.ok(appSource.includes('builderKnob(module,`osc${i+1}`,`OSC ${i+1}`,1,1800)'));
+test('Clock, 4093 y 40106 alternan de forma reversible entre AUDIO y LFO',()=>{
+  const ranges=createFrequencyRangeMath(),{audio,lfo}=ranges.oscillatorFrequencyRanges;
+  assert.deepEqual({...audio},{min:1,max:1800,label:'AUDIO'});
+  assert.deepEqual({...lfo},{min:.01,max:10,label:'LFO'});
+  assert.equal(ranges.mapFrequencyRange(audio.min,audio,lfo),lfo.min);
+  assert.equal(ranges.mapFrequencyRange(audio.max,audio,lfo),lfo.max);
+  const audioValue=83,lfoValue=ranges.mapFrequencyRange(audioValue,audio,lfo);
+  assert.ok(lfoValue>=lfo.min&&lfoValue<=lfo.max);
+  assert.ok(Math.abs(ranges.mapFrequencyRange(lfoValue,lfo,audio)-audioValue)<1e-9,'Cambiar dos veces debe recuperar la frecuencia original');
+  assert.equal(ranges.formatFrequency(.01),'0.01');
+  assert.ok(appSource.includes("['clock','4093','40106'].includes(module.type)"));
+  assert.ok(appSource.includes("['clock','reset']"),'Las salidas del 4040 deben declarar dependencia del Reset');
+  assert.ok(appSource.includes("[['clock','CLOCK'],['reset','RESET (HIGH)']]"),'El chip visible debe exponer CLOCK y RESET');
 });
 
 test('Shift cambia los knobs de frecuencia a pasos finos de 1 Hz',()=>{
@@ -316,4 +351,11 @@ test('Shift cambia los knobs de frecuencia a pasos finos de 1 Hz',()=>{
   assert.equal(knobs.knobDragDelta(frequencyKnob,1,true),1);
   assert.equal(knobs.knobWheelDelta(frequencyKnob,100,true),-1);
   assert.equal(knobs.fineAdjustedValue(frequencyKnob,83.4,true),83);
+});
+
+test('Shift ajusta el rango LFO en pasos finos de 0,01 Hz',()=>{
+  const knobs=createKnobMath(),lfoKnob={dataset:{min:'.01',max:'10',fineStep:'.01'}};
+  assert.equal(knobs.knobDragDelta(lfoKnob,1,true),.01);
+  assert.equal(knobs.knobWheelDelta(lfoKnob,100,true),-.01);
+  assert.equal(knobs.fineAdjustedValue(lfoKnob,.146,true),.15);
 });

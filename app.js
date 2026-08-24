@@ -19,11 +19,11 @@ const moduleCatalog={
   not:{label:'NOT · LOGIC GATE',shortLabel:'NOT',defaults:{}},
   nand:{label:'NAND · LOGIC GATE',shortLabel:'NAND',defaults:{}},
   xor:{label:'XOR · LOGIC GATE',shortLabel:'XOR',defaults:{}},
-  clock:{label:'VARIABLE CLOCK',shortLabel:'CLOCK',defaults:{freq:120,shape:.5}},
+  clock:{label:'VARIABLE CLOCK',shortLabel:'CLOCK',defaults:{freq:120,shape:.5,lfoMode:false}},
   '4040':{label:'CD4040 · DIVIDER',shortLabel:'4040',defaults:{}},
   '4017':{label:'CD4017 · 10 STEPS',shortLabel:'4017',defaults:{}},
-  '4093':{label:'CD4093 · 4× RC',shortLabel:'4093 + RC',defaults:{oscA:83,oscB:47,oscC:173,oscD:61}},
-  '40106':{label:'CD40106 · 6× RC',shortLabel:'40106 + RC',defaults:{osc1:31,osc2:53,osc3:89,osc4:137,osc5:211,osc6:347}},
+  '4093':{label:'CD4093 · 4× RC',shortLabel:'4093 + RC',defaults:{oscA:83,oscB:47,oscC:173,oscD:61,lfoMode:false}},
+  '40106':{label:'CD40106 · 6× RC',shortLabel:'40106 + RC',defaults:{osc1:31,osc2:53,osc3:89,osc4:137,osc5:211,osc6:347,lfoMode:false}},
   cvMixer:{label:'CV MIXER · 8 CH',shortLabel:'CV MIX',defaults:{gain1:.8,gain2:.68,gain3:.58,gain4:.49,gain5:.40,gain6:.32,gain7:.24,gain8:.18}},
   audioMixer:{label:'AUDIO MIXER · 6 CH',shortLabel:'AUDIO MIX',defaults:{gain1:.8,gain2:.68,gain3:.56,gain4:.44,gain5:.34,gain6:.26}}
 };
@@ -169,15 +169,18 @@ function counter4040State(counterId,t,depth=0){
   const key=`${signalEvaluationContext}:${counterId}`;
   let runtime=counter4040Runtime.get(key);
   if(runtime?.updating||runtime?.initialized&&runtime.time===t)return runtime;
-  const clockSource=connectionFor(`${counterId}.clock`),signature=clockSource||'LOW';
+  const clockSource=connectionFor(`${counterId}.clock`),resetSource=connectionFor(`${counterId}.reset`);
+  const signature=`${clockSource||'LOW'}|${resetSource||'LOW'}`;
   if(!runtime){runtime={count:0,lastClock:false,time:t,signature,initialized:false,updating:false};counter4040Runtime.set(key,runtime);}
   else if(t<runtime.time){runtime={count:0,lastClock:false,time:t,signature,initialized:false,updating:false};counter4040Runtime.set(key,runtime);}
-  if(runtime.signature!==signature){runtime={count:0,lastClock:false,time:t,signature,initialized:false,updating:false};counter4040Runtime.set(key,runtime);}
+  if(runtime.signature!==signature){runtime.signature=signature;runtime.time=t;runtime.initialized=false;}
   runtime.updating=true;
   try{
     const sample=sampleTime=>{
       const clock=clockSource?logicLevel(signal(clockSource,sampleTime,depth+1)):false;
-      if(runtime.initialized&&!runtime.lastClock&&clock)runtime.count=(runtime.count+1)%4096;
+      const reset=resetSource?logicLevel(signal(resetSource,sampleTime,depth+1)):false;
+      if(reset)runtime.count=0;
+      else if(runtime.initialized&&runtime.lastClock&&!clock)runtime.count=(runtime.count+1)%4096;
       runtime.lastClock=clock;runtime.time=sampleTime;runtime.initialized=true;
     };
     advanceEdgeRuntime(runtime,t,clockSource,sample,depth+1);
@@ -369,9 +372,29 @@ function builderJack(module,port,label,kind='input',vertical=false){
   const jack=`<button class="jack ${kind}" data-port="${module.id}.${port}" data-kind="${kind}" title="${escapeHtml(label)}"></button>`;
   return `<div class="builder-port${vertical?' vertical':''}">${kind==='output'?`<span>${escapeHtml(label)}</span>${jack}`:`${jack}<span>${escapeHtml(label)}</span>`}</div>`;
 }
+const oscillatorFrequencyRanges={audio:{min:1,max:1800,label:'AUDIO'},lfo:{min:.01,max:10,label:'LFO'}};
+function oscillatorFrequencyRange(module){return module.params.lfoMode?oscillatorFrequencyRanges.lfo:oscillatorFrequencyRanges.audio;}
+function oscillatorFrequencyParams(module){
+  if(module.type==='clock')return ['freq'];
+  if(module.type==='4093')return ['oscA','oscB','oscC','oscD'];
+  if(module.type==='40106')return ['osc1','osc2','osc3','osc4','osc5','osc6'];
+  return [];
+}
+function mapFrequencyRange(value,fromRange,toRange){
+  const normalized=Math.max(0,Math.min(1,(Number(value)-fromRange.min)/(fromRange.max-fromRange.min)));
+  return toRange.min+normalized*(toRange.max-toRange.min);
+}
+function formatFrequency(value){
+  const rounded=Math.round(Number(value)*100)/100;
+  return Number.isInteger(rounded)?String(rounded):rounded.toFixed(2).replace(/0+$/,'').replace(/\.$/,'');
+}
 function builderKnob(module,param,label,min,max,unit='Hz'){
-  const value=module.params[param],fine=unit==='Hz'?' data-fine-step="1" title="Shift + arrastre o rueda: ajuste fino de 1 Hz"':'',readValue=unit==='%'?value*100:value;
-  return `<div class="knob-wrap"><div class="knob smallknob" data-module-id="${module.id}" data-param="${param}" data-min="${min}" data-max="${max}" data-value="${value}"${fine}><i></i></div><span>${escapeHtml(label)}</span><b data-read-module="${module.id}" data-read-param="${param}" data-unit="${unit}">${Math.round(readValue)} ${unit}</b></div>`;
+  const value=module.params[param],fineStep=unit==='Hz'?(min<1?.01:1):0,fine=fineStep?` data-fine-step="${fineStep}" title="Shift + arrastre o rueda: ajuste fino de ${fineStep} Hz"`:'',readValue=unit==='%'?Math.round(value*100):unit==='Hz'?formatFrequency(value):Math.round(value);
+  return `<div class="knob-wrap"><div class="knob smallknob" data-module-id="${module.id}" data-param="${param}" data-min="${min}" data-max="${max}" data-value="${value}"${fine}><i></i></div><span>${escapeHtml(label)}</span><b data-read-module="${module.id}" data-read-param="${param}" data-unit="${unit}">${readValue} ${unit}</b></div>`;
+}
+function oscillatorRangeSelector(module){
+  const lfo=Boolean(module.params.lfoMode),range=oscillatorFrequencyRange(module);
+  return `<div class="osc-range-selector"><b class="${lfo?'':'active'}">AUDIO</b><button class="range-mode-switch${lfo?' is-lfo':''}" type="button" role="switch" data-toggle-osc-range="${module.id}" aria-checked="${lfo}" aria-label="Cambiar entre rango audio y LFO"><span></span></button><b class="${lfo?'active':''}">LFO</b><small>${range.min}–${range.max} Hz</small></div>`;
 }
 function builderFader(module,param,label){
   const value=module.params[param];
@@ -416,25 +439,30 @@ function builderModuleBody(module){
   if(module.type==='buttons')return builderButtons(module);
   if(module.type==='attenuator')return builderAttenuator(module);
   if(logicGateTypes.has(module.type))return builderLogicGate(module);
-  if(module.type==='clock')return `<div class="builder-control-grid cols-2">${builderKnob(module,'freq','FREQ',1,1800)}${builderKnob(module,'shape','DUTY',.1,.9,'%')}</div><div class="builder-section-label">OUTPUT</div>${builderJack(module,'out','CLOCK OUT','output')}`;
-  if(module.type==='4040')return builderDipCore(module,'CD4040BE','12-STAGE COUNTER · 10 OUT','tone-4040',[['clock','CLOCK']],Array.from({length:10},(_,i)=>[`q${i+1}`,`Q${i+1}`,'output']));
+  if(module.type==='clock'){
+    const range=oscillatorFrequencyRange(module);
+    return `${oscillatorRangeSelector(module)}<div class="builder-control-grid cols-2">${builderKnob(module,'freq','FREQ',range.min,range.max)}${builderKnob(module,'shape','DUTY',.1,.9,'%')}</div><div class="builder-section-label">OUTPUT</div>${builderJack(module,'out','CLOCK OUT','output')}`;
+  }
+  if(module.type==='4040')return builderDipCore(module,'CD4040BE','12-STAGE COUNTER · 10 OUT','tone-4040',[['clock','CLOCK'],['reset','RESET (HIGH)']],Array.from({length:10},(_,i)=>[`q${i+1}`,`Q${i+1}`,'output']));
   if(module.type==='4017')return builderDipCore(module,'CD4017BE','DECADE COUNTER','tone-4017',[['clock','CLOCK INPUT'],['reset','RESET'],['clockEnable','CLK ENABLE (LOW)']],[...Array.from({length:10},(_,i)=>[`q${i}`,`Q${i}`,'output']),['carryOut','CARRY OUT','output']]);
   if(module.type==='4093'){
+    const range=oscillatorFrequencyRange(module);
     const left=['A','B','C','D'].map(channel=>`<div class="builder-dip-pair"><b>${channel}</b>${builderJack(module,`gate${channel}`,'GATE')}${builderJack(module,`cv${channel}`,'CV')}</div>`).join('');
     const chip=`<div class="builder-dip-layout builder-dip-4093"><div class="builder-dip-bank left-bank">${left}</div><div class="builder-dip-chip tone-4093"><div class="notch"></div><div class="pins leftpins"></div><div class="pins rightpins"></div><div class="chip-title">CD4093BE</div><div class="chip-sub">QUAD NAND SCHMITT</div></div><div class="builder-dip-bank right-bank">${builderDipBank(module,['A','B','C','D'].map(channel=>[`osc${channel}`,`OSC ${channel}`,'output']))}</div></div>`;
-    const rcBox=oscillatorPanel(module,'4093 4 RC','violet',`<div class="osc-grid">${['A','B','C','D'].map(channel=>builderKnob(module,`osc${channel}`,`OSC ${channel}`,1,1800)).join('')}</div>`);
+    const rcBox=oscillatorPanel(module,'4093 4 RC','violet',`${oscillatorRangeSelector(module)}<div class="osc-grid">${['A','B','C','D'].map(channel=>builderKnob(module,`osc${channel}`,`OSC ${channel}`,range.min,range.max)).join('')}</div>`);
     return `<div class="builder-osc-assembly builder-4093-assembly">${chip}${rcBox}</div>`;
   }
   if(module.type==='40106'){
+    const range=oscillatorFrequencyRange(module);
     const chip=builderDipCore(module,'CD40106BE','HEX SCHMITT OSC','tone-40106',Array.from({length:6},(_,i)=>[`cv${i+1}`,`CV ${i+1}`]),Array.from({length:6},(_,i)=>[`osc${i+1}`,`OSC ${i+1}`,'output']));
-    const rcBox=oscillatorPanel(module,'40106 · 6× RC','green',`<div class="osc-grid six-osc-grid">${Array.from({length:6},(_,i)=>builderKnob(module,`osc${i+1}`,`OSC ${i+1}`,1,1800)).join('')}</div><div class="cv-note">CV DIGITAL: 0,25× → 2× · NO 1 V/OCT</div>`,'hex-rc-module');
+    const rcBox=oscillatorPanel(module,'40106 · 6× RC','green',`${oscillatorRangeSelector(module)}<div class="osc-grid six-osc-grid">${Array.from({length:6},(_,i)=>builderKnob(module,`osc${i+1}`,`OSC ${i+1}`,range.min,range.max)).join('')}</div><div class="cv-note">CV DIGITAL: 0,25× → 2× · NO 1 V/OCT</div>`,'hex-rc-module');
     return `<div class="builder-osc-assembly builder-40106-assembly">${chip}${rcBox}</div>`;
   }
   if(module.type==='cvMixer')return `<div class="builder-fader-grid cols-8">${Array.from({length:8},(_,i)=>builderFader(module,`gain${i+1}`,i+1)).join('')}</div><div class="builder-section-label">UNIPOLAR 0…1</div>${builderJack(module,'out','CV OUT','output')}`;
   if(module.type==='audioMixer')return `<div class="builder-fader-grid cols-6">${Array.from({length:6},(_,i)=>builderFader(module,`gain${i+1}`,i+1)).join('')}</div><div class="builder-section-label">AUDIO BUS</div>${builderJack(module,'out','MIX OUT','output')}`;
   return '';
 }
-function builderModuleHeight(type){return ({'4051':320,logic:125,buttons:190,attenuator:220,and:145,or:145,not:145,nand:145,xor:145,clock:175,'4040':300,'4017':315,'4093':260,'40106':310,cvMixer:175,audioMixer:175})[type]||190;}
+function builderModuleHeight(type){return ({'4051':320,logic:125,buttons:190,attenuator:220,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4017':315,'4093':295,'40106':345,cvMixer:175,audioMixer:175})[type]||190;}
 function builderModuleWidth(type){return ({'4051':480,logic:200,buttons:330,attenuator:410,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4017':380,'4093':550,'40106':580,cvMixer:430,audioMixer:420})[type]||260;}
 function builderModuleMarkup(module){
   const spec=moduleCatalog[module.type];
@@ -503,6 +531,14 @@ function toggleOscillatorPanel(moduleId){
   pushHistory(`${module.oscPanelCollapsed?'mostrar':'ocultar'} panel RC de ${moduleId}`);
   module.oscPanelCollapsed=!module.oscPanelCollapsed;renderBuilder();
   announce(`Panel de osciladores de ${moduleId.toUpperCase()} ${module.oscPanelCollapsed?'oculto':'visible'}.`);
+}
+function toggleOscillatorRange(moduleId){
+  const module=builder.modules.find(item=>item.id===moduleId);if(!module||!['clock','4093','40106'].includes(module.type))return;
+  const fromRange=oscillatorFrequencyRange(module),nextLfoMode=!Boolean(module.params.lfoMode),toRange=nextLfoMode?oscillatorFrequencyRanges.lfo:oscillatorFrequencyRanges.audio;
+  pushHistory(`cambiar rango de osciladores de ${moduleId}`);
+  for(const param of oscillatorFrequencyParams(module))module.params[param]=mapFrequencyRange(module.params[param],fromRange,toRange);
+  module.params.lfoMode=nextLfoMode;renderBuilder();
+  announce(`${moduleId.toUpperCase()}: rango ${toRange.label} ${toRange.min}–${toRange.max} Hz.`);
 }
 function defaultAudioPort(){
   const dynamicMixer=builder.modules.find(module=>module.type==='audioMixer');
@@ -710,7 +746,7 @@ function outputDependsOn(outputId,targetId,visited=new Set()){
   visited.add(outputId);
   const info=dynamicPortInfo(outputId);if(!info)return false;
   const {module,port}=info;let inputs=[];
-  if(module.type==='4040'&&divider4040PortPattern.test(port))inputs=['clock'];
+  if(module.type==='4040'&&divider4040PortPattern.test(port))inputs=['clock','reset'];
   else if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))inputs=['clock'];
   else if(module.type==='attenuator'&&/^out[1-4]$/.test(port))inputs=[`in${port.slice(3)}`];
   else if(logicGateTypes.has(module.type)&&port==='out')inputs=module.type==='not'?['in']:['a','b'];
@@ -755,7 +791,7 @@ function controlValueForElement(el){const module=dynamicModuleForControl(el);ret
 function controlName(el){return el.dataset.moduleId?`${el.dataset.moduleId}.${el.dataset.param}`:el.dataset.control;}
 function updateReads(){
   $('#masterLevelRead').textContent=`${Math.round(state.masterLevel*100)}%`;
-  $$('[data-read-module]').forEach(readout=>{const module=builder.modules.find(item=>item.id===readout.dataset.readModule);if(!module)return;const value=module.params[readout.dataset.readParam],unit=readout.dataset.unit||'';readout.textContent=`${Math.round(unit==='%'?value*100:value)} ${unit}`.trim();});
+  $$('[data-read-module]').forEach(readout=>{const module=builder.modules.find(item=>item.id===readout.dataset.readModule);if(!module)return;const value=module.params[readout.dataset.readParam],unit=readout.dataset.unit||'',display=unit==='%'?Math.round(value*100):unit==='Hz'?formatFrequency(value):Math.round(value);readout.textContent=`${display} ${unit}`.trim();});
 }
 function setKnobVisual(el,val){ const min=+el.dataset.min,max=+el.dataset.max,n=(val-min)/(max-min),angle=-135+n*270; el.style.setProperty('--angle',`${angle}deg`); }
 function setControl(el,val){ const min=+(el.dataset.min??0),max=+(el.dataset.max??1);val=Math.max(min,Math.min(max,val));const module=dynamicModuleForControl(el);if(module)module.params[el.dataset.param]=val;else state[el.dataset.control]=val;el.dataset.value=val;if(el.classList.contains('knob'))setKnobVisual(el,val);else el.style.setProperty('--value',val);updateReads(); }
@@ -860,6 +896,7 @@ $('#workspace').addEventListener('drop',event=>{
 let builderDrag=null;
 $('#workspace').addEventListener('click',event=>{
   const pullToggle=event.target.closest('[data-toggle-button-pull]');if(pullToggle){event.stopPropagation();toggleButtonPull(pullToggle.dataset.toggleButtonPull);return;}
+  const rangeToggle=event.target.closest('[data-toggle-osc-range]');if(rangeToggle){event.stopPropagation();toggleOscillatorRange(rangeToggle.dataset.toggleOscRange);return;}
   const panelToggle=event.target.closest('[data-toggle-osc-panel]');if(panelToggle){event.stopPropagation();toggleOscillatorPanel(panelToggle.dataset.toggleOscPanel);return;}
   const removeModuleButton=event.target.closest('[data-remove-module]');if(removeModuleButton){event.stopPropagation();removeModule(removeModuleButton.dataset.removeModule);return;}
   const removeBoardButton=event.target.closest('[data-remove-board]');if(removeBoardButton){event.stopPropagation();removeBoard(removeBoardButton.dataset.removeBoard);return;}

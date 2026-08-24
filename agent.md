@@ -65,6 +65,8 @@ Todas las protoboards se renderizan dentro de `#customBoards`. Todas pueden:
 - eliminarse junto con sus módulos y cables;
 - restaurarse con `Ctrl+Z`.
 
+El shell ocupa exactamente el viewport y bloquea el scroll del documento. `.sidebar` y `.workspace` son las dos únicas regiones desplazables: cada una usa su propio `overflow` y `overscroll-behavior`, de modo que recorrer la paleta y los templates no cambia la posición del canvas ni viceversa.
+
 Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera dieciséis tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
 
 - Arrastrar una tarjeta sobre una placa resalta el destino y la agrega en la posición de drop.
@@ -86,7 +88,7 @@ Fixed Logic, el módulo de pulsadores, el atenuador cuádruple, las compuertas l
 
 Las cajas RC del 4093 y 40106 tienen botones `OCULTAR` / `MOSTRAR`. El plegado sólo afecta la presentación: el chip, los jacks, los parámetros y la simulación permanecen activos. `oscPanelCollapsed` vive en el propio módulo, por lo que entra en historial y templates.
 
-Los knobs de frecuencia declaran `data-fine-step="1"`. Al mantener `Shift`, tanto el arrastre como la rueda trabajan en pasos enteros de 1 Hz. El cambio de modo durante un arrastre es incremental y no debe producir saltos de valor.
+Los módulos Variable Clock, CD4093 y CD40106 guardan `params.lfoMode`. En AUDIO sus knobs recorren 1–1800 Hz y declaran `data-fine-step="1"`; en LFO recorren 0,01–10 Hz y declaran `data-fine-step="0.01"`. Al mantener `Shift`, tanto el arrastre como la rueda usan ese paso fino. El selector remapea cada frecuencia por su posición relativa dentro del rango y el cambio AUDIO → LFO → AUDIO es reversible.
 
 ## Puertos y modelo lógico
 
@@ -94,7 +96,7 @@ Todos los puertos dinámicos usan el formato `idDeModulo.nombreDePuerto`. `dynam
 
 El modelo distingue LOW (`0`), HIGH (`1`) y alta impedancia (`SIGNAL_Z`), además de valores continuos para CV y audio. `logicLevel()` aplica un umbral común `> 0.5`; `dynamicInput()` resuelve `Z` al pull virtual de la entrada, mientras `dynamicInputSignal()` conserva `Z` en rutas que deben quedar eléctricamente abiertas.
 
-`oscillatorRuntime` conserva fase por contexto. Un cambio de frecuencia o CV integra primero el tramo transcurrido con la frecuencia anterior y continúa desde esa fase, en vez de recalcular `t × frecuencia`. `counter4040Runtime` y `counter4017Runtime` avanzan detectando flancos ascendentes.
+`oscillatorRuntime` conserva fase por contexto. Un cambio de frecuencia, rango o CV integra primero el tramo transcurrido con la frecuencia anterior y continúa desde esa fase, en vez de recalcular `t × frecuencia`. `counter4040Runtime` avanza con flancos descendentes; `counter4017Runtime`, con flancos ascendentes.
 
 Las conexiones sólo existen en `state.userCables` como pares `[salida, entrada]`.
 
@@ -136,16 +138,18 @@ AND, OR, NAND y XOR tienen entradas `a`, `b` y salida `out`. NOT tiene entrada `
 
 ### Variable Clock
 
-- control `freq`: 1–1800 Hz;
+- selector AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
+- control `freq` dentro del rango seleccionado;
 - control `shape`: duty cycle 10–90 %;
 - salida `out`.
 
 ### CD4040
 
 - entrada `clock`;
+- entrada `reset`, asíncrona y activa en HIGH;
 - salidas `q1` a `q10` (`÷2` a `÷1024`).
 
-Cada salida representa un bit del contador y divide por `2^n`. El contador comienza en cero y avanza con flancos ascendentes reales de su entrada. No modela el retardo ripple entre etapas ni los otros taps físicos del chip.
+`clock` y `reset` sin cable usan LOW virtual. Cada salida representa un bit del contador y divide por `2^n`. El contador comienza en cero y avanza con flancos descendentes reales de su entrada. Reset HIGH pone inmediatamente todos los bits en LOW y evita el conteo mientras permanezca activo. No modela el retardo ripple entre etapas ni expone los otros dos taps físicos del chip.
 
 ### CD4017
 
@@ -166,7 +170,8 @@ Cuatro canales A–D, cada uno con:
 - entrada `gateX`;
 - entrada `cvX`;
 - salida `oscX`;
-- control de 1–1800 Hz.
+- selector común AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
+- control de frecuencia por canal dentro del rango seleccionado.
 
 El gate sin cable usa HIGH virtual para que el oscilador funcione. LOW lo cierra dejando su salida en HIGH, y HIGH lo abre. El modelo representa un oscilador RC simplificado asociado a una NAND Schmitt, no las dos entradas físicas independientes de cada NAND.
 
@@ -176,7 +181,8 @@ Seis canales, cada uno con:
 
 - entrada `cv1` a `cv6`;
 - salida `osc1` a `osc6`;
-- control de 1–1800 Hz.
+- selector común AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
+- control de frecuencia por canal dentro del rango seleccionado.
 
 ### CV de osciladores
 
@@ -223,6 +229,22 @@ Cada canal no es un paso independiente: todos se mezclan en la misma salida.
 ### Audio Mixer
 
 Tiene seis entradas y seis niveles. Convierte señales lógicas 0–1 a bipolares −1…1, suma los canales y aplica saturación suave con `tanh`. Una salida de otro Audio Mixer ya se considera bipolar.
+
+## Corte arquitectónico antes de la Etapa 2
+
+El motor vigente usa cables dirigidos `[output, input]`, busca la fuente de cada entrada en `state.userCables` y evalúa recursivamente desde una salida. Es consistente para V1 porque existe un solo driver por entrada, los módulos son unidireccionales y los runtimes stateful están separados por contexto. `SIGNAL_Z` representa alta impedancia, pero todavía no existe una red que resuelva varios drivers ni un estado `X` para contención.
+
+No implementar el 4051 bidireccional real, 4066, matrices o Rungler directamente sobre este esquema. Primero hacer una Etapa 1.5 interna:
+
+1. Definiciones declarativas de módulos y puertos con dirección `input` / `output` / `io`, dominio lógico/continuo y pull por defecto.
+2. Topología compilada al cambiar el patch: `moduleById`, red por puerto, lista de drivers y adyacencias. No recorrer cables/módulos por cada muestra.
+3. Resolución de red explícita para `Z`, pulls, valores compatibles y contención `X`.
+4. Cola de eventos para flancos y convergencia acotada para lazos combinacionales. El límite de profundidad no debe convertir un feedback inestable silenciosamente en LOW.
+5. Un objeto de motor independiente del DOM, con estado runtime separado del patch serializable y memoización por contexto/instante/puerto.
+6. Convertir `dynamicFrequency` en metadato de análisis; la simulación stateful debe depender de eventos/flancos, no de una segunda inferencia de frecuencia.
+7. Pruebas específicas para switches bidireccionales, alta impedancia, dos drivers, feedback estable/inestable, orden de eventos y ripple.
+
+`AudioWorklet` es una optimización posterior: primero debe quedar definida la semántica de redes y luego migrarse el procesamiento de audio sin duplicarla.
 
 ## Transporte global
 
@@ -318,8 +340,7 @@ Las pruebas importan directamente la sección del modelo de señales de `app.js`
 - cuatro pulsadores con pull-down/pull-up;
 - cuatro atenuadores independientes;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
-- divisiones del CD4040;
-- conteo por flancos y fase persistente del CD4040;
+- divisiones, Reset HIGH, pull-down virtual y conteo por flanco descendente del CD4040;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
 - regresión `Clock → 4040 → 4017 Q → gate 4093`, independiente del orden visual;
 - gate y CV del CD4093;
@@ -329,8 +350,8 @@ Las pruebas importan directamente la sección del modelo de señales de `app.js`
 - continuidad de fase al cambiar la frecuencia de un oscilador;
 - suma del CV Mixer;
 - mezcla bipolar del Audio Mixer;
-- rango visible de 1–1800 Hz.
-- cálculo de control fino de 1 Hz con `Shift`.
+- selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
+- cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
 
 ## Checklist visual y de interacción
 
@@ -341,7 +362,7 @@ Después de cambios en UI:
 3. Comprobar que la paleta muestra dieciséis tarjetas; agregar módulos con clic y arrastrando hacia placas diferentes.
 4. Verificar encabezados angostos, coloreados y consistentes.
 5. Verificar que las cajas RC queden junto a las salidas del 4093/40106.
-6. Llevar clocks y osciladores a 1 Hz y 1800 Hz.
+6. Llevar clocks y osciladores a 1 Hz y 1800 Hz; activar LFO y comprobar 0,01 Hz y 10 Hz.
 7. Crear cables por clic y por arrastre.
 8. Reemplazar el cable de una entrada ya ocupada.
 9. Seleccionar, borrar y deshacer cables.
@@ -349,7 +370,8 @@ Después de cambios en UI:
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`.
 13. Guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
-14. Revisar errores de consola.
+14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
+15. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 
@@ -357,6 +379,6 @@ Después de cambios en UI:
 - No crear una segunda implementación para “módulos base”.
 - No añadir más de un cable efectivo o visible por entrada.
 - No calcular módulos visuales con un reloj distinto del audio.
-- Mantener todo control de clock/oscilador en 1–1800 Hz salvo una decisión explícita de producto.
+- Mantener los rangos AUDIO 1–1800 Hz y LFO 0,01–10 Hz en Variable Clock, CD4093 y CD40106.
 - Mantener defaults deterministas para entradas desconectadas.
 - Actualizar estas notas y las pruebas cuando cambie la lógica de un módulo.
