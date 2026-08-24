@@ -117,6 +117,7 @@ const logicGateTypes=new Set(['and','or','not','nand','xor']);
 const visualOutputFrames=[];
 function syncSignalEnginePatch(){signalEngine.setPatch(builder.modules,state.userCables);}
 function connectionFor(input){return signalEngine.sourceFor(input);}
+function connectionsFor(port){return signalEngine.connectionsFor(port);}
 function setMomentaryButton(port,pressed){signalEngine.setMomentaryButton(port,pressed);}
 function clearMomentaryButtonRuntime(moduleId=null){signalEngine.clearMomentaryButtons(moduleId);}
 function withSignalContext(context,callback){return signalEngine.withContext(context,callback);}
@@ -136,7 +137,7 @@ function renderModulePalette(){
 }
 function builderJack(module,port,label,kind='input',vertical=false){
   const jack=`<button class="jack ${kind}" data-port="${module.id}.${port}" data-kind="${kind}" title="${escapeHtml(label)}"></button>`;
-  return `<div class="builder-port${vertical?' vertical':''}">${kind==='output'?`<span>${escapeHtml(label)}</span>${jack}`:`${jack}<span>${escapeHtml(label)}</span>`}</div>`;
+  return `<div class="builder-port${vertical?' vertical':''}">${kind==='output'||kind==='io'?`<span>${escapeHtml(label)}</span>${jack}`:`${jack}<span>${escapeHtml(label)}</span>`}</div>`;
 }
 const oscillatorFrequencyRanges={audio:{min:1,max:1800,label:'AUDIO'},lfo:{min:.01,max:10,label:'LFO'}};
 function oscillatorFrequencyRange(module){return module.params.lfoMode?oscillatorFrequencyRanges.lfo:oscillatorFrequencyRanges.audio;}
@@ -457,9 +458,9 @@ function updatePortIndicators(){
   $$('.jack').forEach(j=>{
     const port=j.dataset.port;
     if(!j.dataset.baseTitle) j.dataset.baseTitle=j.title||port;
-    const source=j.dataset.kind==='input'?connectionFor(port):null;
-    j.classList.toggle('connected',Boolean(source));
-    j.title=source?`${port} ← ${source}`:j.dataset.baseTitle;
+    const linked=connectionsFor(port),source=j.dataset.kind==='input'?linked.at(-1):null,connected=j.dataset.kind==='io'?linked.length>0:Boolean(source);
+    j.classList.toggle('connected',connected);
+    j.title=linked.length?`${port} ↔ ${linked.join(', ')}`:j.dataset.baseTitle;
     j.setAttribute('aria-label',j.title);
   });
 }
@@ -511,10 +512,10 @@ function drawCablePreview(from,point){
 }
 function clearCablePreview(){ $('#cablePreview')?.remove(); $$('.jack.drop-target').forEach(j=>j.classList.remove('drop-target')); }
 function clearSelection(){ state.selected=null; $$('.jack.selected').forEach(j=>j.classList.remove('selected')); }
-function selectOutput(port){
+function selectPatchSource(port){
   clearSelection(); clearCableSelection(); state.selected=port; watchScopeTarget(port);
   const jack=document.querySelector(`[data-port="${port}"]`); jack?.classList.add('selected');
-  announce(`${port} seleccionado y agregado al analizador. Elegí o arrastrá hasta una entrada.`);
+  announce(`${port} seleccionado y agregado al analizador. Elegí o arrastrá hasta una entrada o I/O.`);
 }
 function outputDependsOn(outputId,targetId,visited=new Set()){
   if(!outputId)return false;
@@ -548,16 +549,22 @@ function networkDiagnosticWarning(port){
   return '';
 }
 function connectPorts(from,to){
+  const fromDirection=dynamicPortInfo(from)?.direction,toDirection=dynamicPortInfo(to)?.direction;
+  if(from===to||!['output','io'].includes(fromDirection)||!['input','io'].includes(toDirection)){
+    clearSelection();announce('Conexión no válida. Usá una salida o I/O como origen y una entrada o I/O como destino.');return;
+  }
   pushHistory(`conectar ${from} → ${to}`);
-  state.userCables=state.userCables.filter(c=>c[1]!==to); state.userCables.push([from,to]);
+  const occupiedPorts=new Set([to]);if(fromDirection==='io')occupiedPorts.add(from);
+  state.userCables=state.userCables.filter(cable=>!cable.some(port=>occupiedPorts.has(port)));state.userCables.push([from,to]);
   syncSignalEnginePatch();
   const warning=`${feedbackWarning(from,to)}${networkDiagnosticWarning(from)}`;
   clearSelection(); announce(`Cable conectado: ${from} → ${to}.${warning}`); drawCables();
 }
-function inputAtPoint(clientX,clientY){
-  const stacked=document.elementsFromPoint(clientX,clientY).map(el=>el.closest?.('.jack.input')).find(Boolean);
+function patchTargetAtPoint(clientX,clientY,sourcePort=state.selected){
+  const eligible=jack=>jack&&jack.dataset.port!==sourcePort&&['input','io'].includes(jack.dataset.kind);
+  const stacked=document.elementsFromPoint(clientX,clientY).map(el=>el.closest?.('.jack.input,.jack.io')).find(eligible);
   if(stacked)return stacked;
-  return $$('.jack.input').find(j=>{const r=j.getBoundingClientRect(),padding=6;return clientX>=r.left-padding&&clientX<=r.right+padding&&clientY>=r.top-padding&&clientY<=r.bottom+padding})||null;
+  return $$('.jack.input,.jack.io').filter(eligible).find(j=>{const r=j.getBoundingClientRect(),padding=6;return clientX>=r.left-padding&&clientX<=r.right+padding&&clientY>=r.top-padding&&clientY<=r.bottom+padding})||null;
 }
 
 function resetLab({record=true}={}){
@@ -616,15 +623,15 @@ function bindMomentaryControl(button){
 let dragGesture=null,suppressClickFor=null;
 function bindJack(jack){
   if(jack.dataset.jackBound)return;jack.dataset.jackBound='true';
-  if(jack.dataset.kind==='output'){
+  if(['output','io'].includes(jack.dataset.kind)){
     jack.addEventListener('pointerdown',event=>{if(event.button!==0)return;dragGesture={jack,port:jack.dataset.port,startX:event.clientX,startY:event.clientY,active:false};jack.setPointerCapture(event.pointerId)});
     jack.addEventListener('pointermove',event=>{
       if(!dragGesture||dragGesture.jack!==jack)return;
-      if(!dragGesture.active&&Math.hypot(event.clientX-dragGesture.startX,event.clientY-dragGesture.startY)>4){dragGesture.active=true;selectOutput(dragGesture.port)}
-      if(!dragGesture.active)return;drawCablePreview(dragGesture.port,workspacePoint(event.clientX,event.clientY));const target=inputAtPoint(event.clientX,event.clientY);$$('.jack.input').forEach(input=>input.classList.toggle('drop-target',input===target));
+      if(!dragGesture.active&&Math.hypot(event.clientX-dragGesture.startX,event.clientY-dragGesture.startY)>4){dragGesture.active=true;selectPatchSource(dragGesture.port)}
+      if(!dragGesture.active)return;drawCablePreview(dragGesture.port,workspacePoint(event.clientX,event.clientY));const target=patchTargetAtPoint(event.clientX,event.clientY,dragGesture.port);$$('.jack.input,.jack.io').forEach(input=>input.classList.toggle('drop-target',input===target));
     });
     jack.addEventListener('pointerup',event=>{
-      if(!dragGesture||dragGesture.jack!==jack)return;const wasDrag=dragGesture.active,target=inputAtPoint(event.clientX,event.clientY);dragGesture=null;clearCablePreview();
+      if(!dragGesture||dragGesture.jack!==jack)return;const wasDrag=dragGesture.active,target=patchTargetAtPoint(event.clientX,event.clientY,dragGesture.port);dragGesture=null;clearCablePreview();
       if(wasDrag){suppressClickFor=jack;setTimeout(()=>{if(suppressClickFor===jack)suppressClickFor=null},0);event.preventDefault();target?connectPorts(jack.dataset.port,target.dataset.port):(clearSelection(),announce('Conexión cancelada.'))}
     });
     jack.addEventListener('pointercancel',()=>{dragGesture=null;clearCablePreview();clearSelection()});
@@ -632,8 +639,9 @@ function bindJack(jack){
   jack.addEventListener('click',()=>{
     if(suppressClickFor===jack){suppressClickFor=null;return;}
     const kind=jack.dataset.kind,port=jack.dataset.port;
-    if(kind==='output'){state.selected===port?(clearSelection(),announce('Selección cancelada.')):selectOutput(port);return;}
-    if(kind==='input'&&state.selected)connectPorts(state.selected,port);
+    if(kind==='input'){if(state.selected)connectPorts(state.selected,port);return;}
+    if(kind==='io'&&state.selected&&state.selected!==port){connectPorts(state.selected,port);return;}
+    if(['output','io'].includes(kind))state.selected===port?(clearSelection(),announce('Selección cancelada.')):selectPatchSource(port);
   });
 }
 function bindInteractiveElements(root=document){
@@ -774,11 +782,11 @@ function audioPresentationSimulationTime(now){
   return Math.max(0,state.ctx.currentTime+state.audioTimeOffset-latency);
 }
 function applyVisualOutputFrame(frame){
-  $$('.jack.output').forEach(jack=>{const value=frame.values[jack.dataset.port];jack.classList.toggle('signal-z',isHighImpedance(value));jack.classList.toggle('signal-x',isUnknownSignal(value));jack.classList.toggle('signal-high',!isHighImpedance(value)&&!isUnknownSignal(value)&&logicLevel(value));});
+  $$('.jack.output,.jack.io').forEach(jack=>{const value=frame.values[jack.dataset.port];jack.classList.toggle('signal-z',isHighImpedance(value));jack.classList.toggle('signal-x',isUnknownSignal(value));jack.classList.toggle('signal-high',!isHighImpedance(value)&&!isUnknownSignal(value)&&logicLevel(value));});
 }
 function updateVisualOutputs(now){
   const values={};
-  withSignalContext('visual',()=>{$$('.jack.output').forEach(jack=>{values[jack.dataset.port]=signal(jack.dataset.port,now);});});
+  withSignalContext('visual',()=>{$$('.jack.output,.jack.io').forEach(jack=>{values[jack.dataset.port]=signal(jack.dataset.port,now);});});
   const current={time:now,values};
   if(!state.audio){visualOutputFrames.length=0;applyVisualOutputFrame(current);return;}
   visualOutputFrames.push(current);while(visualOutputFrames.length>180)visualOutputFrames.shift();

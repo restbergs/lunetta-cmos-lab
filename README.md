@@ -29,11 +29,11 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Selector común AUDIO `1–1800 Hz` / LFO `0,01–10 Hz` en Variable Clock, CD4093 y CD40106.
 - Ajuste fino de frecuencia: mantener `Shift` al arrastrar un knob o usar la rueda cambia el valor en pasos de 1 Hz en AUDIO y 0,01 Hz en LFO.
 - Paneles RC del CD4093 y CD40106 plegables con botones `OCULTAR` / `MOSTRAR`.
-- Patch cables interactivos: arrastre o clic en salida y luego clic en entrada.
+- Patch cables interactivos: arrastre o clic entre salidas/I/O y entradas/I/O.
 - Previsualización durante el arrastre y eliminación individual de cables.
 - Cables visibles por encima de chips y módulos, sin bloquear jacks ni controles.
 - Historial de cambios con botón DESHACER o `Ctrl+Z` / `Cmd+Z`.
-- Una sola conexión por entrada: un cable nuevo reemplaza visual y lógicamente al anterior.
+- Una sola conexión por entrada o jack I/O: un cable nuevo reemplaza visual y lógicamente al anterior; las salidas conservan fan-out.
 - Selección con clic y borrado con doble clic, `Supr`, `Delete` o `Backspace`.
 - Borrado total del cableado del patch en una sola acción reversible con `Ctrl+Z`.
 - Estados de señal LOW, HIGH y alta impedancia `Z`, además de valores continuos para CV/audio.
@@ -65,11 +65,11 @@ Al hacer clic en una salida se la selecciona para patchear y también se la agre
 
 ## Motor de señales — Etapa 1.5
 
-El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, eventos y caches permanecen en un runtime independiente.
+El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables son aristas de red sin dirección y se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, eventos y caches permanecen en un runtime independiente.
 
 La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X`. Los eventos se ordenan por tiempo y prioridad, y el feedback combinacional se itera hasta converger: los lazos estables conservan su resultado y los inestables muestran `X` en vez de transformarse silenciosamente en LOW.
 
-La interfaz actual sigue ofreciendo patch salida → entrada y un cable por entrada para preservar la experiencia V1. La capacidad interna para redes bidireccionales, múltiples drivers y switches ya queda disponible para implementar después el 4051 real, 4066, matrices y Rungler.
+La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. Esta base queda disponible para el 4051 real, 4066, matrices y Rungler.
 
 ## Transporte de simulación
 

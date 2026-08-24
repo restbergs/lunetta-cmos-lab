@@ -43,7 +43,7 @@ No hay patches de demostración ni módulos base escondidos. Las cuatro protoboa
 - pausa y tiempo congelado de simulación;
 - selección de jack o cable;
 - `userCables`;
-- hasta seis salidas observadas por el analizador lógico;
+- hasta seis salidas o puertos I/O observados por el analizador lógico;
 - nombre del template cargado;
 - offset entre el reloj de audio y el reloj lógico.
 
@@ -97,7 +97,9 @@ Todos los puertos usan `idDeModulo.nombreDePuerto`. `signal-engine.js` los decla
 
 El modelo distingue LOW (`0`), HIGH (`1`), alta impedancia (`SIGNAL_Z`) y estado desconocido/contención (`SIGNAL_X`), además de valores continuos. Una red sin drivers usa sus pulls o queda en `Z`; drivers compatibles comparten valor y drivers incompatibles producen `X`. Los jacks y el analizador muestran `X` explícitamente.
 
-Los cables continúan serializados en `state.userCables`, pero el motor los interpreta como uniones de red, no como búsquedas recursivas dirigidas. La UI de V1 todavía limita el gesto de patch a salida → entrada y reemplaza el cable previo de esa entrada; esa restricción de interfaz no existe dentro del motor.
+Los cables continúan serializados como pares en `state.userCables`, pero ambos extremos son una arista de red sin dirección. La UI permite iniciar el patch desde una salida o un jack `io` y terminarlo en una entrada o `io`. Entradas e I/O admiten un solo cable físico y reemplazan el anterior; las salidas conservan fan-out.
+
+`SignalEngine.connectionsFor()` consulta vecinos directos desde cualquiera de los extremos. `frequency()` recorre drivers de la red activa para metadatos, mientras `transitionFrequency()` atraviesa también puentes potencialmente cerrables. Los contadores usan esta segunda cota al interpolar el clock: aunque un 4066 esté abierto al final del intervalo, el motor sigue muestreando con resolución suficiente para detectar los flancos que cruzaron mientras estuvo cerrado.
 
 El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4017, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y el CD4017 con ascendentes.
 
@@ -243,7 +245,7 @@ La base arquitectónica ya está implementada:
 6. El runtime no se serializa con módulos/templates y se sincroniza por contextos `visual`, `audio` y `analyzer`.
 7. Hay cache por contexto/instante/puerto y la inferencia de frecuencia queda como metadato auxiliar para muestrear flancos, no como valor lógico.
 
-La Etapa 2 puede construir el 4051 real, 4066, matrices y Rungler sobre estas redes. Aún falta decidir la representación visual de jacks `io` y cuándo permitir múltiples cables desde la UI. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
+La representación visual de jacks `io` y el gesto de patch bidireccional ya forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. La siguiente capa puede construir el 4051 real, 4066, matrices y Rungler sobre estas redes. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
 
 ## Transporte global
 
@@ -283,9 +285,9 @@ El analizador mantiene una captura rodante de 600 ms a 1200 muestras por segundo
 
 ## Patching
 
-- Una conexión siempre va de salida a entrada.
-- Cada entrada admite un solo cable.
-- Conectar un cable nuevo elimina cualquier cable anterior de esa entrada.
+- Una conexión se inicia desde una salida o I/O y termina en una entrada o I/O.
+- Cada entrada o I/O admite un solo cable físico; una salida puede alimentar varios destinos.
+- Conectar un cable nuevo elimina cualquier cable anterior del destino y también del origen cuando éste es I/O.
 - Los cables se dibujan encima de módulos y debajo de jacks/controles.
 - Clic en un cable: selecciona y resalta su recorrido.
 - Doble clic: elimina.
@@ -345,6 +347,8 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - cuatro atenuadores independientes;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
 - topología indexada y conducción bidireccional;
+- aristas consultables desde ambos extremos, jacks I/O y reemplazo por ocupación;
+- clocks propagados por switches en ambos sentidos sin perder flancos;
 - `Z`, pulls, drivers compatibles y contención `X`;
 - feedback estable e inestable;
 - prioridad de eventos y propagación ordenada;
@@ -374,7 +378,7 @@ Después de cambios en UI:
 5. Verificar que las cajas RC queden junto a las salidas del 4093/40106.
 6. Llevar clocks y osciladores a 1 Hz y 1800 Hz; activar LFO y comprobar 0,01 Hz y 10 Hz.
 7. Crear cables por clic y por arrastre.
-8. Reemplazar el cable de una entrada ya ocupada.
+8. Reemplazar el cable de una entrada o I/O ya ocupado y confirmar que una salida conserva fan-out.
 9. Seleccionar, borrar y deshacer cables.
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
@@ -387,7 +391,7 @@ Después de cambios en UI:
 
 - No reintroducir módulos o cables preconfigurados al inicio.
 - No crear una segunda implementación para “módulos base”.
-- No añadir más de un cable efectivo o visible por entrada.
+- No añadir más de un cable efectivo o visible por entrada o jack I/O; permitir fan-out únicamente desde salidas.
 - No calcular módulos visuales con un reloj distinto del audio.
 - Mantener los rangos AUDIO 1–1800 Hz y LFO 0,01–10 Hz en Variable Clock, CD4093 y CD40106.
 - Mantener defaults deterministas para entradas desconectadas.

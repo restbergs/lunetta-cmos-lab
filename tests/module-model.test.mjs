@@ -24,7 +24,7 @@ function createModel(modules){
     if(index>=0)connections.splice(index,1);sync();
   };
   return {
-    signal:(id,t)=>engine.signal(id,t),freqOfOutput:id=>engine.frequency(id),withSignalContext:(name,callback)=>engine.withContext(name,callback),
+    signal:(id,t)=>engine.signal(id,t),freqOfOutput:id=>engine.frequency(id),transitionFrequency:id=>engine.transitionFrequency(id),withSignalContext:(name,callback)=>engine.withContext(name,callback),
     reset4017Runtime:contextName=>engine.resetRuntime(contextName),resetSignalRuntime:contextName=>engine.resetRuntime(contextName),
     setMomentaryButton:(port,pressed)=>engine.setMomentaryButton(port,pressed),clearMomentaryButtonRuntime:id=>engine.clearMomentaryButtons(id),
     SIGNAL_Z:context.LunettaSignalEngine.SIGNAL_Z,SIGNAL_X:context.LunettaSignalEngine.SIGNAL_X,
@@ -111,6 +111,8 @@ test('La topología compila cables en redes indexadas y permite un switch bidire
 
   const topology=model.engine.topologySnapshot();
   assert.ok(topology.networks.some(network=>network.ports.includes('logic.high')&&network.ports.includes('bridge.a')));
+  assert.deepEqual([...model.engine.connectionsFor('bridge.a')],['logic.high'],'Las aristas deben poder consultarse desde cualquiera de sus extremos');
+  assert.deepEqual([...model.engine.connectionsFor('logic.high')].sort(),['bridge.a','bridge.enable'].sort());
   assert.equal(topology.bridges.length,1);
   assert.equal(model.signal('bridge.b',0),1,'El switch activo debe conducir en sentido A → B');
 
@@ -121,6 +123,28 @@ test('La topología compila cables en redes indexadas y permite un switch bidire
   const reverse=createModel([logic,{id:'bridge',type:'switch',params:{}}]);
   reverse.connectNet('logic.high','bridge.b');reverse.connect('logic.high','bridge.enable');
   assert.equal(reverse.signal('bridge.a',0),1,'El mismo switch debe conducir también en sentido B → A');
+});
+
+test('Un clock atraviesa switches bilaterales en ambos sentidos sin perder flancos',()=>{
+  const divider={id:'divider',type:'4040',params:{}},bridge={id:'bridge',type:'switch',params:{}};
+  const forward=createModel([logic,clock,divider,bridge]);
+  forward.connectNet('clock.out','bridge.a');forward.connectNet('bridge.b','divider.clock');forward.connect('logic.high','bridge.enable');
+  assert.equal(forward.freqOfOutput('bridge.b'),10);
+  assert.equal(forward.transitionFrequency('divider.clock'),10);
+  assert.equal(forward.signal('divider.q1',.01),0);
+  assert.equal(forward.signal('divider.q1',.051),1,'El flanco descendente debe atravesar A → B');
+
+  const reverse=createModel([logic,clock,{id:'divider',type:'4040',params:{}},{id:'bridge',type:'switch',params:{}}]);
+  reverse.connectNet('clock.out','bridge.b');reverse.connectNet('bridge.a','divider.clock');reverse.connect('logic.high','bridge.enable');
+  assert.equal(reverse.transitionFrequency('divider.clock'),10);
+  assert.equal(reverse.signal('divider.q1',.01),0);
+  assert.equal(reverse.signal('divider.q1',.051),1,'El flanco descendente debe atravesar B → A');
+
+  const isolated=createModel([logic,clock,{id:'divider',type:'4040',params:{}},{id:'bridge',type:'switch',params:{}}]);
+  isolated.connectNet('clock.out','bridge.a');isolated.connectNet('bridge.b','divider.clock');isolated.connect('logic.low','bridge.enable');
+  assert.equal(isolated.freqOfOutput('bridge.b'),0);
+  assert.equal(isolated.transitionFrequency('divider.clock'),10,'La cota de muestreo conserva el clock potencial aunque el switch esté abierto');
+  assert.equal(isolated.signal('divider.q1',.251),0,'Un switch abierto no debe dejar pasar flancos');
 });
 
 test('Las redes resuelven Z, pulls, drivers compatibles y contención X',()=>{
@@ -457,4 +481,11 @@ test('El template default base se siembra sin alterar el laboratorio vacío',()=
   assert.ok(appSource.includes("{id:'u2',type:'4040',boardId:'proto-1'"));
   assert.ok(appSource.includes("{id:'u3',type:'audioMixer',boardId:'proto-1'"));
   assert.ok(appSource.includes("ensureDefaultTemplates();renderTemplateOptions('base');resetLab({record:false})"),'La siembra debe ocurrir antes de mostrar templates pero el canvas debe reiniciarse vacío');
+});
+
+test('La UI acepta jacks I/O como origen y destino de cables de red',()=>{
+  assert.ok(appSource.includes("['output','io'].includes(jack.dataset.kind)"));
+  assert.ok(appSource.includes("['input','io'].includes(jack.dataset.kind)"));
+  assert.ok(appSource.includes("occupiedPorts=new Set([to])"),'Entradas e I/O deben reemplazar su conexión anterior');
+  assert.ok(stylesSource.includes('.jack.io{background:'),'Los puertos bidireccionales deben distinguirse visualmente');
 });

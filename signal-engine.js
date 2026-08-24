@@ -94,7 +94,7 @@ class EventQueue{
 class SignalEngine{
   constructor({maxFeedbackIterations=16}={}){
     this.maxFeedbackIterations=maxFeedbackIterations;
-    this.modules=[];this.cables=[];this.moduleById=new Map();this.ports=new Map();this.networks=new Map();this.portToNetwork=new Map();this.sourceByInput=new Map();this.bridges=[];this.topologySignature='';this.topologyVersion=0;
+    this.modules=[];this.cables=[];this.moduleById=new Map();this.ports=new Map();this.networks=new Map();this.portToNetwork=new Map();this.connectedPorts=new Map();this.bridges=[];this.topologySignature='';this.topologyVersion=0;
     this.context='visual';this.lastDiagnostics=new Map();this.feedbackGuesses=new Map();this.sampleCache=new Map();
     this.runtime={oscillators:new Map(),counter4040:new Map(),counter4017:new Map(),momentaryButtons:new Set(),eventQueues:new Map()};
   }
@@ -102,7 +102,8 @@ class SignalEngine{
   setPatch(modules=[],cables=[]){
     this.modules=modules;this.cables=cables;
     const normalizedCables=cables.map(cable=>Array.isArray(cable)?cable:[cable.from,cable.to]);
-    const signature=`${modules.map(module=>`${module.id}:${module.type}:${JSON.stringify(module.portDefinitions||{})}:${JSON.stringify(module.bridges||[])}:${module.params?.activeHigh??''}`).join('|')}::${normalizedCables.map(cable=>cable.join('>')).join('|')}`;
+    const networkEdges=normalizedCables.map(cable=>cable.slice().sort().join('~')).sort();
+    const signature=`${modules.map(module=>`${module.id}:${module.type}:${JSON.stringify(module.portDefinitions||{})}:${JSON.stringify(module.bridges||[])}:${module.params?.activeHigh??''}`).join('|')}::${networkEdges.join('|')}`;
     if(signature===this.topologySignature){
       const referencesChanged=modules.some(module=>this.moduleById.get(module.id)!==module);
       this.moduleById=new Map(modules.map(module=>[module.id,module]));
@@ -114,16 +115,17 @@ class SignalEngine{
   }
 
   _compileTopology(cables){
-    const union=new UnionFind();this.moduleById=new Map(this.modules.map(module=>[module.id,module]));this.ports=new Map();this.sourceByInput=new Map();this.bridges=[];
+    const union=new UnionFind();this.moduleById=new Map(this.modules.map(module=>[module.id,module]));this.ports=new Map();this.connectedPorts=new Map();this.bridges=[];
     for(const module of this.modules){
       const definitions=portDefinitions(module);
-      for(const [name,spec] of Object.entries(definitions)){const id=`${module.id}.${name}`;this.ports.set(id,{id,module,name,...spec});union.add(id);}
+      for(const [name,spec] of Object.entries(definitions)){const id=`${module.id}.${name}`;this.ports.set(id,{id,module,name,...spec});this.connectedPorts.set(id,new Set());union.add(id);}
     }
     for(const [from,to] of cables){
-      if(!this.ports.has(from)){const info=this._inferPort(from);if(info)this.ports.set(from,info);}
-      if(!this.ports.has(to)){const info=this._inferPort(to);if(info)this.ports.set(to,info);}
-      if(this.ports.has(from)&&this.ports.has(to))union.union(from,to);
-      this.sourceByInput.set(to,from);
+      if(!this.ports.has(from)){const info=this._inferPort(from);if(info){this.ports.set(from,info);this.connectedPorts.set(from,new Set());}}
+      if(!this.ports.has(to)){const info=this._inferPort(to);if(info){this.ports.set(to,info);this.connectedPorts.set(to,new Set());}}
+      if(this.ports.has(from)&&this.ports.has(to)){
+        union.union(from,to);this.connectedPorts.get(from).add(to);this.connectedPorts.get(to).add(from);
+      }
     }
     const groups=new Map();
     for(const id of this.ports.keys()){const root=union.find(id);if(!groups.has(root))groups.set(root,[]);groups.get(root).push(id);}
@@ -146,7 +148,8 @@ class SignalEngine{
     for(const bridge of module.bridges||[])this._addBridge(module,bridge.a,bridge.b,bridge.control,bridge.activeHigh!==false);
   }
 
-  sourceFor(inputId){return this.sourceByInput.get(inputId)||null;}
+  connectionsFor(portId){return [...(this.connectedPorts.get(portId)||[])];}
+  sourceFor(inputId){return this.connectionsFor(inputId).at(-1)||null;}
   portInfo(id){const info=this.ports.get(id);return info?{module:info.module,port:info.name,direction:info.direction,domain:info.domain,network:this.portToNetwork.get(id)}:null;}
   networkFor(id){return this.networks.get(this.portToNetwork.get(id))||null;}
   topologySnapshot(){return {version:this.topologyVersion,networks:[...this.networks.values()].map(net=>({id:net.id,ports:[...net.ports],drivers:[...net.drivers],pulls:[...net.pulls]})),bridges:this.bridges.map(bridge=>({...bridge}))};}
@@ -222,6 +225,24 @@ class SignalEngine{
       }
     }
     return {networks:found,unknownBridge};
+  }
+  _potentialNetworks(start){
+    const found=new Set([start]),queue=[start];
+    while(queue.length){
+      const current=queue.shift();
+      for(const bridge of this.bridges){
+        const other=bridge.netA===current?bridge.netB:bridge.netB===current?bridge.netA:null;
+        if(other&&!found.has(other)){found.add(other);queue.push(other);}
+      }
+    }
+    return found;
+  }
+  _networkDriverPorts(portId,{potential=false,time=0}={}){
+    const networkId=this.portToNetwork.get(portId);if(!networkId)return [];
+    const session={memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(this.feedbackGuesses.get(this.context)||[]),cycles:new Set(),contentions:new Set()};
+    const networks=potential?this._potentialNetworks(networkId):this._reachableNetworks(networkId,time,session).networks,drivers=new Set();
+    for(const id of networks)for(const driver of this.networks.get(id)?.drivers||[])if(driver!==portId)drivers.add(driver);
+    return [...drivers];
   }
   _resolveNetwork(networkId,t,session){
     if(session.memo.has(networkId))return session.memo.get(networkId);
@@ -315,7 +336,7 @@ class SignalEngine{
   _advanceEdgeRuntime(runtime,t,clockPort,sample){
     if(!runtime.initialized||t<=runtime.time){sample(t);return;}
     if(t-runtime.time<=1/28800){sample(t);return;}
-    const clockFrequency=Math.min(3600,Math.max(0,this.frequency(clockPort))),maxInterval=clockFrequency?1/(clockFrequency*10):t-runtime.time;
+    const clockFrequency=Math.min(3600,Math.max(0,this.transitionFrequency(clockPort))),maxInterval=clockFrequency?1/(clockFrequency*10):t-runtime.time;
     const intervals=Math.min(8192,Math.max(1,Math.ceil((t-runtime.time)/Math.max(1/28800,maxInterval)))),from=t-runtime.time>maxInterval*8192?t-maxInterval*8192:runtime.time;
     if(from>runtime.time){runtime.time=from;runtime.lastClock=this._sampleLogicInput(clockPort.split('.')[0],clockPort.split('.')[1],from);}
     const start=runtime.time;for(let index=1;index<=intervals;index++)sample(start+(t-start)*index/intervals);
@@ -352,16 +373,21 @@ class SignalEngine{
     return runtime;
   }
 
-  frequency(id,visited=new Set()){
+  frequency(id,visited=new Set()){return this._frequency(id,visited,false);}
+  transitionFrequency(id,visited=new Set()){return this._frequency(id,visited,true);}
+  _frequency(id,visited=new Set(),potential=false){
     if(!id||visited.has(id))return 0;visited.add(id);const info=this.portInfo(id);if(!info)return 0;const {module,port,direction}=info;
-    if(direction==='input'||direction==='io'){const source=this.sourceFor(id);return source?this.frequency(source,visited):0;}
+    if(direction==='input'||direction==='io'){
+      const drivers=this._networkDriverPorts(id,{potential});
+      return Math.min(3600,drivers.reduce((sum,driver)=>sum+this._frequency(driver,new Set(visited),potential),0));
+    }
     if(module.type==='clock'&&port==='out')return module.params.freq;
-    if(module.type==='4040'&&divider4040PortPattern.test(port))return this.frequency(this.sourceFor(`${module.id}.clock`),visited)/Math.pow(2,+port.slice(1));
-    if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))return this.frequency(this.sourceFor(`${module.id}.clock`),visited)/10;
+    if(module.type==='4040'&&divider4040PortPattern.test(port))return this._frequency(`${module.id}.clock`,visited,potential)/Math.pow(2,+port.slice(1));
+    if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))return this._frequency(`${module.id}.clock`,visited,potential)/10;
     if(module.type==='4093'&&/^osc[A-D]$/.test(port)||module.type==='40106'&&/^osc[1-6]$/.test(port))return module.params[port];
-    if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3);return module.params[`gain${channel}`]>0?this.frequency(this.sourceFor(`${module.id}.in${channel}`),visited):0;}
-    if(logicGateTypes.has(module.type)&&port==='out'){const inputs=module.type==='not'?['in']:['a','b'];return Math.min(1800,inputs.reduce((sum,inputName)=>sum+this.frequency(this.sourceFor(`${module.id}.${inputName}`),new Set(visited)),0));}
-    if(module.type==='4051'&&(port==='commonOut'||/^ch[0-7]Out$/.test(port))){const selected=this._selected4051Channel(module,0,{memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(),cycles:new Set(),contentions:new Set()});if(!Number.isInteger(selected)||selected<0)return 0;return port==='commonOut'?this.frequency(this.sourceFor(`${module.id}.ch${selected}In`),visited):+port.slice(2,3)===selected?this.frequency(this.sourceFor(`${module.id}.commonIn`),visited):0;}
+    if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3);return module.params[`gain${channel}`]>0?this._frequency(`${module.id}.in${channel}`,visited,potential):0;}
+    if(logicGateTypes.has(module.type)&&port==='out'){const inputs=module.type==='not'?['in']:['a','b'];return Math.min(1800,inputs.reduce((sum,inputName)=>sum+this._frequency(`${module.id}.${inputName}`,new Set(visited),potential),0));}
+    if(module.type==='4051'&&(port==='commonOut'||/^ch[0-7]Out$/.test(port))){const selected=this._selected4051Channel(module,0,{memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(),cycles:new Set(),contentions:new Set()});if(!Number.isInteger(selected)||selected<0)return 0;return port==='commonOut'?this._frequency(`${module.id}.ch${selected}In`,visited,potential):+port.slice(2,3)===selected?this._frequency(`${module.id}.commonIn`,visited,potential):0;}
     return 0;
   }
 }

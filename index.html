@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Lunetta CMOS Lab</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css?v=28" />
+  <link rel="stylesheet" href="styles.css?v=29" />
 </head>
 <body>
   <div class="app-shell">
@@ -34,7 +34,8 @@
         <div class="side-label">PATCHING</div>
         <div class="legend-row"><span class="dot out"></span> salida</div>
         <div class="legend-row"><span class="dot in"></span> entrada</div>
-        <div class="hint">Arrastrá una <b>salida</b> hasta una <b>entrada</b>. Un cable nuevo reemplaza al anterior. Clic en una salida también la suma al analizador; admite hasta seis. Doble clic o <b>Supr</b> elimina cables.</div>
+        <div class="legend-row"><span class="dot io"></span> entrada / salida</div>
+        <div class="hint">Arrastrá una <b>salida</b> o <b>I/O</b> hasta una <b>entrada</b> o <b>I/O</b>. Un cable nuevo reemplaza al anterior en entradas y jacks I/O. Clic también suma la señal al analizador; admite hasta seis. Doble clic o <b>Supr</b> elimina cables.</div>
         <div id="patchFeedback" class="patch-feedback" aria-live="polite">Laboratorio vacío listo para conectar.</div>
         <button id="undoBtn" class="btn block" disabled>DESHACER · CTRL+Z</button>
         <button id="clearAllBtn" class="btn block danger">QUITAR TODOS LOS CABLES</button>
@@ -94,6 +95,6 @@
   </div>
 
   <script src="signal-engine.js?v=1"></script>
-  <script src="app.js?v=28"></script>
+  <script src="app.js?v=29"></script>
 </body>
 </html>
