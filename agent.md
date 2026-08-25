@@ -21,18 +21,11 @@ La aplicación no usa framework ni dependencias de producción. Se sirve como ar
 
 ## Estado inicial
 
-El laboratorio arranca con:
+Al abrir o recargar la página, `loadStartupTemplate()` busca el nombre guardado en `lunetta-selected-template-v1`. Si todavía existe, restaura ese template; si no, carga `base`. La simulación comienza sincronizada en tiempo cero con los módulos, cables, controles y señales observadas del template.
 
-- cuatro protoboards vacías;
-- cero módulos;
-- cero cables;
-- simulación activa en tiempo cero;
-- osciloscopio sin señal;
-- volumen general en 58 %.
+`REINICIAR LAB` deja el canvas libre sin módulos ni cables, limpia el analizador y reinicia el tiempo lógico. También limpia el template activo, por lo que un reload posterior vuelve a cargar `base`.
 
-No hay patches de demostración ni módulos base escondidos. Las cuatro protoboards iniciales usan exactamente el mismo modelo dinámico que las placas agregadas después.
-
-`initialBuilder` es la única definición del layout inicial. `resetBuilder()` debe restaurar una copia de ese objeto.
+No hay módulos base escondidos: todo lo interactivo visible al iniciar pertenece al template restaurado. Las protoboards son un fondo decorativo generado automáticamente y no forman parte del estado. `initialBuilder` define el layout vacío usado por `resetBuilder()`.
 
 ## Estado principal
 
@@ -44,36 +37,31 @@ No hay patches de demostración ni módulos base escondidos. Las cuatro protoboa
 - selección de jack o cable;
 - `userCables`;
 - hasta seis salidas o puertos I/O observados por el analizador lógico;
-- nombre del template cargado;
+- `scopeTimeDiv`, `scopeWidth` y `scopeHeight` del analizador;
+- nombre del template actualmente cargado/guardado;
 - offset entre el reloj de audio y el reloj lógico.
 
 `builder` conserva:
 
-- `boards`;
 - `modules`;
-- protoboard activa;
-- próximos identificadores de placa y módulo.
+- próximo identificador de módulo.
 
-Cada módulo tiene `id`, `type`, `boardId`, posición `x/y` y `params`.
+Cada módulo tiene `id`, `type`, posición global `x/y` y `params`. No conserva `boardId`.
 
-## Protoboards y módulos
+## Canvas, protoboards decorativas y módulos
 
-Todas las protoboards se renderizan dentro de `#customBoards`. Todas pueden:
+`#customBoards` es un único plano de coordenadas global. `renderBuilder()` genera al menos seis protoboards decorativas repetidas en `.decorative-board-layer`; no son seleccionables, no capturan eventos y no se guardan. La cantidad visible crece automáticamente cuando los módulos extienden la altura del canvas.
 
-- seleccionarse haciendo clic;
-- recibir módulos;
-- crecer en altura para contenerlos;
-- eliminarse junto con sus módulos y cables;
-- restaurarse con `Ctrl+Z`.
+Todos los módulos se renderizan como hermanos en `.module-layer`. Por eso pueden moverse libremente a través de las divisiones visuales entre protoboards y ningún comportamiento lógico depende del fondo.
 
 El shell ocupa exactamente el viewport y bloquea el scroll del documento. `.sidebar` y `.workspace` son las dos únicas regiones desplazables: cada una usa su propio `overflow` y `overscroll-behavior`, de modo que recorrer la paleta y los templates no cambia la posición del canvas ni viceversa.
 
-Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera diecisiete tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
+Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera dieciocho tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
 
-- Arrastrar una tarjeta sobre una placa resalta el destino y la agrega en la posición de drop.
-- Hacer clic en una tarjeta la agrega a la placa activa como alternativa de teclado/puntero.
-- La operación completa —placa, posición y módulo— genera un único snapshot de historial.
-- `moduleDropPosition()` centra aproximadamente el módulo bajo el cursor, limita su posición horizontal a la placa y deja crecer la placa verticalmente.
+- Arrastrar una tarjeta sobre el canvas resalta el área y la agrega en la posición de drop.
+- Hacer clic en una tarjeta la agrega en la siguiente posición automática disponible.
+- La operación completa —posición y módulo— genera un único snapshot de historial.
+- `moduleDropPosition()` centra aproximadamente el módulo bajo el cursor, limita su posición horizontal al canvas y deja crecer el área verticalmente.
 
 Los módulos comparten un encabezado angosto y coloreado. El encabezado mueve el conjunto completo y `×` elimina el módulo con todos sus cables.
 
@@ -86,7 +74,7 @@ Los módulos con forma de chip DIP son:
 - CD4093;
 - CD40106.
 
-Fixed Logic, el módulo de pulsadores, el atenuador cuádruple, las compuertas lógicas independientes, Variable Clock, CV Mixer y Audio Mixer conservan vista de caja. Los controles RC del 4093 y 40106 son parte visual del mismo módulo y se ubican inmediatamente junto a sus salidas.
+Fixed Logic, el módulo de pulsadores, el atenuador cuádruple, el buffer cuádruple 1→4, las compuertas lógicas independientes, Variable Clock, CV Mixer y Audio Mixer conservan vista de caja. Los controles RC del 4093 y 40106 son parte visual del mismo módulo y se ubican inmediatamente junto a sus salidas.
 
 Las cajas RC del 4093 y 40106 tienen botones `OCULTAR` / `MOSTRAR`. El plegado sólo afecta la presentación: el chip, los jacks, los parámetros y la simulación permanecen activos. `oscPanelCollapsed` vive en el propio módulo, por lo que entra en historial y templates.
 
@@ -129,6 +117,12 @@ outN = inN × gainN
 ```
 
 Los niveles van de 0 a 100 %. Al 0 % la salida queda en cero; al 100 % copia la entrada. No suma ni mezcla canales y no genera oscilación propia. Está pensado principalmente para reducir señales unipolares antes de una entrada CV, aunque conserva la forma y frecuencia de cualquier señal normalizada que reciba.
+
+### Buffer cuádruple 1→4
+
+El módulo `buffer` tiene cuatro entradas independientes `in1`–`in4`. Cada una maneja cuatro salidas activas `outNA`–`outND` —serializadas en minúscula como `out1a`–`out4d`— y copia el valor sin cuantizarlo. Por eso admite lógica, clocks y valores continuos.
+
+Las entradas no tienen pull virtual: un canal libre conserva `Z` en sus cuatro salidas. La conducción es solamente entrada → salidas. Las cuatro copias son drivers separados; una contención `X` causada en una salida no retrocede a la entrada ni contamina las otras ramas. Cada salida conserva además el fan-out normal del sistema de patching.
 
 ### Compuertas lógicas
 
@@ -282,7 +276,7 @@ Esto permite pausar, reiniciar y después continuar todos los módulos desde una
 
 ### Reiniciar laboratorio
 
-`resetLab()` restaura además las cuatro protoboards vacías, elimina módulos y cables, limpia el analizador y reinicia la simulación. Esta operación entra al historial cuando la inicia el usuario.
+`resetLab()` restaura además el canvas libre vacío, elimina módulos y cables, limpia el analizador y reinicia la simulación. Esta operación entra al historial cuando la inicia el usuario. El fondo de protoboards permanece porque no es estado editable.
 
 ## Audio y presentación visual
 
@@ -290,7 +284,9 @@ Web Audio genera bloques desde el mismo tiempo lógico mediante `audioTimeOffset
 
 Cuando hay audio activo, los indicadores visuales usan una cola corta y `getOutputTimestamp()` o la latencia informada por el navegador para representar el instante que realmente se está oyendo. Esto evita que el gate visible del 4093 aparezca varios pasos separado del LED del 4017.
 
-El analizador mantiene una captura rodante de 600 ms a 1200 muestras por segundo. Admite seis salidas y usa un contexto propio sincronizado desde el visual. Cada señal ocupa un carril; LOW y HIGH se muestran en los extremos y `Z` en la línea media. Las etiquetas permiten retirar trazas individualmente y `LIMPIAR` las quita todas sin tocar cables.
+El analizador admite seis salidas y usa un contexto propio sincronizado desde el visual. Cada señal ocupa un carril; LOW y HIGH se muestran en los extremos y `Z` en la línea media. Las etiquetas permiten retirar trazas individualmente y `LIMPIAR` las quita todas sin tocar cables.
+
+La tarjeta `.scope-card` usa `resize: both`, cuatro controles `[data-scope-resize]` y un `ResizeObserver`: puede estirarse desde cualquiera de sus esquinas y el backing store del canvas acompaña sus dimensiones. El resize explícito entra al historial; el tamaño queda en `scopeWidth` / `scopeHeight`. `TIME/DIV` ofrece 0,5; 1; 2; 5; 10; 20; 50; 100 y 200 ms por cada una de las diez divisiones horizontales. `logicAnalyzerSampleRate()` adapta la captura a la ventana: conserva un mínimo de 1200 muestras/s y llega a 24 kHz en 0,5 ms/div, de modo que los osciladores de 1800 Hz mantengan varios puntos por ciclo.
 
 ## Patching
 
@@ -306,6 +302,8 @@ El analizador mantiene una captura rodante de 600 ms a 1200 muestras por segundo
 
 El SVG `#cables` debe conservar una escala 1:1 con el contenido desplazable de `#workspace`: `drawCables()` le asigna `width`, `height` y `viewBox` desde `scrollWidth` / `scrollHeight`. No volver a forzar `width:100%` o `height:100%` en `.cables`, porque comprime el SVG al viewport y separa los paths de sus jacks cuando el canvas tiene scroll propio.
 
+El scroll no debe ejecutar `drawCables()`: el SVG y los módulos comparten las mismas coordenadas de contenido y se desplazan juntos. `scheduleCableDraw()` mantiene como máximo un `requestAnimationFrame` pendiente para cambios frecuentes de geometría, como resize o arrastre de módulos. Las mutaciones reales del patch pueden seguir llamando `drawCables()` directamente; esa llamada cancela cualquier frame redundante pendiente.
+
 Si una salida Q gatea el mismo oscilador 4093 que, directa o indirectamente, genera el clock de ese 4017, la interfaz advierte sobre la realimentación. Ese circuito puede detener realmente el contador al cerrar su propia fuente de clock; debe usarse otro canal/oscilador para clockearlo.
 
 El hit-area de un cable se recorta cerca de ambos extremos para no bloquear los jacks.
@@ -318,7 +316,8 @@ Cada snapshot incluye:
 - builder completo;
 - conjunto de salidas del analizador;
 - template cargado;
-- volumen general.
+- volumen general;
+- tamaño y `TIME/DIV` del analizador.
 
 El transporte no entra al historial: pausar, continuar o sincronizar no cambia el patch.
 
@@ -326,18 +325,21 @@ El transporte no entra al historial: pausar, continuar o sincronizar no cambia e
 
 La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template V6 guarda:
 
-- placas y módulos;
-- posiciones y parámetros;
+- módulos;
+- posiciones globales y parámetros;
 - cables;
 - volumen general;
+- tamaño y `TIME/DIV` del analizador;
 - hasta seis destinos del analizador;
 - nombre y fecha de actualización.
 
-No hay migraciones de templates antiguos. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
+`normalizedCanvasModules()` admite el formato anterior con `boards` / `boardId`: suma un offset vertical por placa, elimina `boardId` y restaura cada módulo en el canvas global. Los nuevos guardados ya no serializan placas. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
 
-En el primer arranque se crea una sola vez el template `base`. Conserva las cuatro protoboards y coloca Variable Clock (`u1`), CD4040 (`u2`) y Audio Mixer (`u3`) en la Protoboard 1, sin cables. La siembra no carga el template ni altera el laboratorio vacío. Después se comporta como cualquier template del usuario: puede sobrescribirse o eliminarse y no reaparece tras borrarlo, salvo que se limpie completamente el almacenamiento local del sitio.
+`ensureDefaultTemplates()` garantiza una única copia canónica de `base`. Coloca Variable Clock (`u1`), CD4040 (`u2`) y Audio Mixer (`u3`) sobre la primera protoboard decorativa, sin cables. Es el único template de solo lectura: puede cargarse y modificarse temporalmente en el canvas, pero no puede sobrescribirse, guardarse con el nombre `base` —sin importar mayúsculas— ni eliminarse. Para conservar cambios hay que usar `GUARDAR COMO` con otro nombre.
 
-La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible aunque crezca la cantidad de módulos. `renderTemplateOptions()` deshabilita `CARGAR`, `ELIMINAR TEMPLATE` y el selector cuando no hay estados guardados. El borrado requiere dos clics sobre el mismo nombre: el primero arma `CONFIRMAR BORRADO` y el segundo elimina definitivamente el registro de `localStorage`. Si era el template cargado, el patch permanece abierto y pasa a estado sin guardar.
+La clave `lunetta-selected-template-v1` guarda solamente el nombre elegido en el selector; nunca duplica su patch. Cambiar el selector actualiza esa clave aunque todavía no se pulse `CARGAR`, de modo que un reload abre esa selección. `GUARDAR CAMBIOS` sobrescribe directamente el template indicado como `ACTUAL`, sin pedir otro nombre. `GUARDAR COMO` usa el campo de nombre, crea otro registro —o confirma antes de reemplazar uno homónimo— y lo convierte en actual. Ambos actualizan la selección persistida.
+
+La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible aunque crezca la cantidad de módulos. En `base`, la etiqueta muestra `SOLO LECTURA` y los botones de sobrescritura y eliminación quedan deshabilitados. Para los demás templates, el borrado requiere dos clics sobre el mismo nombre: el primero arma `CONFIRMAR BORRADO` y el segundo elimina definitivamente el registro de `localStorage`. Si era el template actual, el patch permanece abierto como estado sin guardar y la selección persistida pasa a `base` para el próximo reload.
 
 ## Verificación automática
 
@@ -354,6 +356,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - Fixed Logic y Variable Clock;
 - cuatro pulsadores con pull-down/pull-up;
 - cuatro atenuadores independientes;
+- cuatro buffers independientes con cuatro copias aisladas por entrada;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
 - topología indexada y conducción bidireccional;
 - aristas consultables desde ambos extremos, jacks I/O y reemplazo por ocupación;
@@ -375,15 +378,18 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - mezcla bipolar del Audio Mixer;
 - selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
+- canvas global sin pertenencia de módulos a protoboards y normalización del layout anterior;
+- tamaño persistente y muestreo adaptativo del analizador según `TIME/DIV`;
 - geometría 1:1 del SVG de cables dentro del canvas desplazable.
+- scroll sin reconstrucción del SVG y redibujado agrupado a un frame durante resize/arrastre.
 
 ## Checklist visual y de interacción
 
 Después de cambios en UI:
 
-1. Confirmar cuatro placas vacías al cargar y cero `.builder-module`.
-2. Seleccionar cada placa desde el canvas y desde el selector.
-3. Comprobar que la paleta muestra diecisiete tarjetas; agregar módulos con clic y arrastrando hacia placas diferentes.
+1. Confirmar que un primer arranque carga `base` con Clock + CD4040 + Audio Mixer, y que `REINICIAR LAB` deja el canvas sin módulos.
+2. Confirmar que se repitan al menos seis protoboards decorativas, sin controles de selección o eliminación.
+3. Comprobar que la paleta muestra dieciocho tarjetas; agregar módulos con clic y arrastrarlos libremente incluso entre dos fondos de protoboard.
 4. Verificar encabezados angostos, coloreados y consistentes.
 5. Verificar que las cajas RC queden junto a las salidas del 4093/40106.
 6. Llevar clocks y osciladores a 1 Hz y 1800 Hz; activar LFO y comprobar 0,01 Hz y 10 Hz.
@@ -392,16 +398,17 @@ Después de cambios en UI:
 9. Seleccionar, borrar y deshacer cables.
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
-12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`.
-13. Confirmar que `base` aparece sin cargar módulos; cargarlo y verificar Clock + CD4040 + Audio Mixer en Protoboard 1. Luego guardar un template, armar y cancelar el borrado cambiando la selección, y confirmar que dos clics eliminan únicamente el seleccionado.
+12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div y redimensionar el panel desde la esquina.
+13. Confirmar que `base` muestra `SOLO LECTURA`, no permite sobrescribir ni borrar y rechaza `base` como nombre en `GUARDAR COMO`. Crear otro template, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; recargar y confirmar que se restaura. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
-16. Agregar un CD4051; comprobar sus nueve jacks I/O, seleccionar canales en ambos sentidos, inhibir la ruta y pasar un clock.
-17. Revisar errores de consola.
+16. Agregar un Buffer 4×4; conectar lógica, clock y CV a canales distintos, y comprobar sus cuatro copias sin interferencia entre ramas.
+17. Agregar un CD4051; comprobar sus nueve jacks I/O, seleccionar canales en ambos sentidos, inhibir la ruta y pasar un clock.
+18. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 
-- No reintroducir módulos o cables preconfigurados al inicio.
+- No agregar módulos o cables fuera del template restaurado al inicio.
 - No crear una segunda implementación para “módulos base”.
 - No añadir más de un cable efectivo o visible por entrada o jack I/O; permitir fan-out únicamente desde salidas.
 - No calcular módulos visuales con un reloj distinto del audio.

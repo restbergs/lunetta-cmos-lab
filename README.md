@@ -13,18 +13,20 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Fuente de lógica fija con salidas `+ HIGH` y `– LOW` para polarizar entradas.
 - Módulo de cuatro pulsadores momentáneos con salidas independientes y switch común de resistencia pull-down/pull-up.
 - Atenuador cuádruple con cuatro rutas independientes `IN → LEVEL → OUT`, regulables entre 0 y 100 % sin mezclar las señales.
+- Buffer cuádruple 1→4: cuatro entradas independientes, cada una repetida en cuatro salidas aisladas entre sí.
 - Compuertas lógicas independientes AND, OR, NOT, NAND y XOR, sin osciladores incorporados y con entradas desconectadas en LOW virtual.
 - Mixer CV atenuante de 8 entradas y mixer de audio de 6 entradas.
-- Inicio completamente limpio: cuatro protoboards vacías, sin módulos ni cables preconfigurados.
-- Lab Builder con cuatro protoboards iniciales seleccionables; todas aceptan módulos nuevos y pueden eliminarse o restaurarse con `Ctrl+Z`.
-- Barra lateral y canvas con desplazamientos independientes; recorrer la paleta o los templates no mueve las protoboards.
-- Paleta visual de diecisiete tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier placa y posición; un clic lo agrega a la placa activa.
+- Inicio persistente: al recargar abre el último template seleccionado; si no existe uno, carga `base`.
+- Canvas libre con protoboards repetidas como fondo decorativo; los módulos no pertenecen a una placa y pueden ubicarse en cualquier posición.
+- Barra lateral y canvas con desplazamientos independientes; recorrer la paleta o los templates no mueve el área de trabajo.
+- Scroll optimizado: cables y módulos se desplazan juntos sin reconstruir el SVG; resize y arrastre agrupan el redibujado a un frame.
+- Paleta visual de dieciocho tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier posición del canvas; un clic lo ubica automáticamente.
 - Transporte global para pausar, continuar y reiniciar en fase cero toda la simulación sin alterar el patch.
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
-- Template inicial `base` disponible sin cargar el canvas: contiene Variable Clock, CD4040 y Audio Mixer en la Protoboard 1.
-- Templates propios V6 persistentes con placas, módulos, posiciones, controles, cables y señales observadas.
-- Gestión de templates con carga y eliminación confirmada en dos pasos; borrar uno cargado conserva el patch abierto como estado sin guardar.
+- Template inicial `base` usado como fallback de arranque y protegido como solo lectura: contiene Variable Clock, CD4040 y Audio Mixer sobre la primera protoboard decorativa.
+- Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, tamaño/escala del analizador y señales observadas.
+- Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; `base` obliga a guardar con otro nombre y no puede borrarse.
 - CD4051, CD4066, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
 - Controles RC/pitch del CD4093 y CD40106 dentro de cajas completas ubicadas inmediatamente junto a sus salidas.
 - Selector común AUDIO `1–1800 Hz` / LFO `0,01–10 Hz` en Variable Clock, CD4093 y CD40106.
@@ -39,7 +41,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Borrado total del cableado del patch en una sola acción reversible con `Ctrl+Z`.
 - Estados de señal LOW, HIGH y alta impedancia `Z`, además de valores continuos para CV/audio.
 - Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040 y CD4017 accionados por flancos.
-- Analizador lógico de hasta seis señales, con ventana de 600 ms, trazas independientes y limpieza individual o total.
+- Analizador lógico redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
 - Audio WebAudio generado desde las señales digitales.
 
 ## Modelo educativo del CD4040
@@ -68,7 +70,7 @@ El módulo expone ocho jacks de canal `I/O 0`–`I/O 7` y un único `COMMON I/O`
 
 Las redes pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`), contención/desconocido (`X`) o un valor continuo normalizado. Una red sin driver usa sus pulls virtuales o queda en `Z`; varios drivers iguales son compatibles y valores opuestos generan `X`. El CD4051 queda en `Z` cuando está inhibido o cuando una ruta no está seleccionada. Un oscilador NAND del 4093 detenido con gate LOW reposa en HIGH.
 
-Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch.
+Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch. Los cuatro tiradores de esquina permiten cambiar el tamaño del panel y el cambio se puede deshacer con `Ctrl+Z`. `TIME/DIV` controla diez divisiones horizontales; en las escalas más cortas el muestreo sube automáticamente hasta 24 kHz para representar correctamente señales rápidas de hasta 1800 Hz.
 
 ## Motor de señales — Etapa 1.5
 
@@ -84,12 +86,16 @@ El módulo reúne cuatro rutas independientes `A ↔ B`, cada una gobernada por 
 
 Los canales transmiten niveles lógicos, valores continuos/CV y clocks. Si el switch cerrado une drivers incompatibles, la red entrega `X` y reporta contención. Es un modelo lúdico idealizado: todavía no representa resistencia de encendido, límites de tensión, capacitancia, fuga, distorsión ni tiempos de conmutación del integrado físico.
 
+## Buffer cuádruple 1→4
+
+El módulo tiene cuatro canales independientes. Cada `IN` alimenta cuatro salidas activas `OUT A`–`OUT D` que copian exactamente lógica, clocks o valores continuos. Una entrada sin cable y sus salidas quedan en `Z`. Las salidas no conducen hacia atrás: una contención provocada sobre una copia entrega `X` únicamente en esa rama y no altera la entrada ni las otras tres copias.
+
 ## Transporte de simulación
 
 - `PAUSAR SIM` congela el tiempo lógico, los contadores, los LEDs y el analizador. Si el audio está activo, la salida queda en silencio durante la pausa.
 - `CONTINUAR` retoma exactamente desde el instante congelado, sin saltos de fase.
-- `REINICIAR SIM` lleva clocks, osciladores y contadores a tiempo cero. Conserva placas, módulos, controles y cables, y conserva también el estado pausado/activo.
-- `REINICIAR LAB` además elimina módulos y cables, restaura cuatro placas vacías y sincroniza la simulación en fase cero.
+- `REINICIAR SIM` lleva clocks, osciladores y contadores a tiempo cero. Conserva módulos, controles y cables, y conserva también el estado pausado/activo.
+- `REINICIAR LAB` además elimina módulos y cables, deja el canvas libre vacío y sincroniza la simulación en fase cero.
 
 ## Ejecutar
 Abrir `index.html` directamente en un navegador moderno o servir la carpeta con un servidor HTTP local.
@@ -109,4 +115,4 @@ node --test tests/module-model.test.mjs
 ```
 
 ## Alcance de V1
-No es un simulador SPICE ni modela tensiones, tiempos de propagación, Schmitt thresholds o redes RC físicamente. El CV es un control digital unipolar normalizado: modula cada frecuencia entre 0,25× y 2× y no pretende ser 1 V/oct. Las protoboards agregables funcionan como superficies de organización; sus agujeros todavía no modelan continuidad eléctrica. Es un simulador lógico-musical pensado para probar patches e interacción antes de profundizar el modelo eléctrico.
+No es un simulador SPICE ni modela tensiones, tiempos de propagación, Schmitt thresholds o redes RC físicamente. El CV es un control digital unipolar normalizado: modula cada frecuencia entre 0,25× y 2× y no pretende ser 1 V/oct. Las protoboards son solamente una referencia visual repetida en el fondo y sus agujeros no modelan continuidad eléctrica. Es un simulador lógico-musical pensado para probar patches e interacción antes de profundizar el modelo eléctrico.
