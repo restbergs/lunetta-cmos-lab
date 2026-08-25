@@ -11,7 +11,10 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - CD4051: multiplexor/demultiplexor bilateral 8:1 con nueve jacks I/O reales, selectores A/B/C e Inhibit.
 - CD4066: cuatro switches bilaterales independientes con jacks I/O, control HIGH y aislamiento `Z` en LOW.
 - Fuente de lógica fija con salidas `+ HIGH` y `– LOW` para polarizar entradas.
-- Módulo de cuatro pulsadores momentáneos con salidas independientes y switch común de resistencia pull-down/pull-up.
+- Módulo de cuatro botones con entradas y salidas independientes, pull-down/pull-up, PULSADOR/TOGGLE y selector INTERNO/SEÑAL.
+- Gate to Trigger cuádruple: cuatro conversores independientes por flanco ascendente, con ancho ajustable entre 1 y 250 ms.
+- Monitor visual de ocho LEDs, cada uno con su entrada, activación en HIGH y selector de color rojo/verde/ámbar/azul.
+- Combinador `DIODE OR` 8→1 para unir pasos o señales lógicas sin sumar amplitudes.
 - Atenuador cuádruple con cuatro rutas independientes `IN → LEVEL → OUT`, regulables entre 0 y 100 % sin mezclar las señales.
 - Buffer cuádruple 1→4: cuatro entradas independientes, cada una repetida en cuatro salidas aisladas entre sí.
 - Compuertas lógicas independientes AND, OR, NOT, NAND y XOR, sin osciladores incorporados y con entradas desconectadas en LOW virtual.
@@ -20,13 +23,14 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Canvas libre con protoboards repetidas como fondo decorativo; los módulos no pertenecen a una placa y pueden ubicarse en cualquier posición.
 - Barra lateral y canvas con desplazamientos independientes; recorrer la paleta o los templates no mueve el área de trabajo.
 - Scroll optimizado: cables y módulos se desplazan juntos sin reconstruir el SVG; resize y arrastre agrupan el redibujado a un frame.
-- Paleta visual de dieciocho tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier posición del canvas; un clic lo ubica automáticamente.
+- Paleta visual de veintiuna tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier posición del canvas; un clic lo ubica automáticamente.
 - Transporte global para pausar, continuar y reiniciar en fase cero toda la simulación sin alterar el patch.
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
 - Template inicial `base` usado como fallback de arranque y protegido como solo lectura: contiene Variable Clock, CD4040 y Audio Mixer sobre la primera protoboard decorativa.
 - Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, tamaño/escala del analizador y señales observadas.
 - Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; `base` obliga a guardar con otro nombre y no puede borrarse.
+- Exportación del template seleccionado a un JSON versionado e importación de uno o varios templates. Los duplicados reciben el sufijo `(importado)` y `base` nunca se sobrescribe.
 - CD4051, CD4066, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
 - Controles RC/pitch del CD4093 y CD40106 dentro de cajas completas ubicadas inmediatamente junto a sus salidas.
 - Selector común AUDIO `1–1800 Hz` / LFO `0,01–10 Hz` en Variable Clock, CD4093 y CD40106.
@@ -89,6 +93,22 @@ Los canales transmiten niveles lógicos, valores continuos/CV y clocks. Si el sw
 ## Buffer cuádruple 1→4
 
 El módulo tiene cuatro canales independientes. Cada `IN` alimenta cuatro salidas activas `OUT A`–`OUT D` que copian exactamente lógica, clocks o valores continuos. Una entrada sin cable y sus salidas quedan en `Z`. Las salidas no conducen hacia atrás: una contención provocada sobre una copia entrega `X` únicamente en esa rama y no altera la entrada ni las otras tres copias.
+
+## Botones, monitor LED y DIODE OR
+
+Los cuatro botones comparten tres selectores. PULL-DOWN deja cada salida libre en LOW y PULL-UP en HIGH. En PULSADOR la activación dura mientras se mantiene presionado; en TOGGLE, cada toque alterna y conserva el estado. Estas posiciones entran en historial y templates.
+
+INTERNO conserva el funcionamiento de un botón lógico: al activarlo entrega el nivel opuesto al pull. SEÑAL convierte cada canal en un interruptor controlado: activo copia su `IN N` hacia `OUT N`, mientras libre vuelve al pull. Una entrada desconectada también cae al pull configurado, y una entrada conectada puede transportar HIGH, LOW, clocks o valores continuos sin mezclarlos.
+
+## Gate to Trigger cuádruple
+
+Cada canal convierte el flanco ascendente de `GATE N` en un pulso HIGH de duración fija por `TRIG N`. La perilla `WIDTH` regula independientemente cada trigger entre 1 y 250 ms. Aunque el gate de entrada permanezca HIGH, la salida vuelve a LOW al terminar ese tiempo y no se vuelve a disparar hasta recibir un nuevo flanco ascendente.
+
+Una entrada desconectada usa LOW virtual. Los flancos descendentes no disparan, los cuatro canales no se mezclan y la estimación de frecuencia del output conserva la tasa de triggers de la entrada. Es una aproximación educativa de un conformador de pulsos monoestable, no un modelo analógico de capacitores, diodos o umbrales reales.
+
+El monitor LED presenta ocho entradas lógicas con pull-down virtual. Cada HIGH enciende un indicador de 28 px, mayor que los LEDs integrados de los jacks; el selector cambia los ocho a rojo, verde, ámbar o azul. Es estrictamente visual y no agrega salidas eléctricas.
+
+`DIODE OR` ofrece ocho entradas con pull-down virtual y una salida. Se comporta como una OR lógica idealizada: cualquier HIGH produce HIGH, todas en LOW producen LOW y una contención se representa como `X` si no existe otro HIGH dominante. Sirve para reunir pasos de un secuenciador sin mezclar ni sumar sus amplitudes.
 
 ## Transporte de simulación
 

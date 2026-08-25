@@ -56,7 +56,7 @@ Todos los módulos se renderizan como hermanos en `.module-layer`. Por eso puede
 
 El shell ocupa exactamente el viewport y bloquea el scroll del documento. `.sidebar` y `.workspace` son las dos únicas regiones desplazables: cada una usa su propio `overflow` y `overscroll-behavior`, de modo que recorrer la paleta y los templates no cambia la posición del canvas ni viceversa.
 
-Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera dieciocho tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
+Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera veintiuna tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
 
 - Arrastrar una tarjeta sobre el canvas resalta el área y la agrega en la posición de drop.
 - Hacer clic en una tarjeta la agrega en la siguiente posición automática disponible.
@@ -74,7 +74,7 @@ Los módulos con forma de chip DIP son:
 - CD4093;
 - CD40106.
 
-Fixed Logic, el módulo de pulsadores, el atenuador cuádruple, el buffer cuádruple 1→4, las compuertas lógicas independientes, Variable Clock, CV Mixer y Audio Mixer conservan vista de caja. Los controles RC del 4093 y 40106 son parte visual del mismo módulo y se ubican inmediatamente junto a sus salidas.
+Fixed Logic, el módulo de botones, Gate to Trigger, el monitor LED, DIODE OR, el atenuador cuádruple, el buffer cuádruple 1→4, las compuertas lógicas independientes, Variable Clock, CV Mixer y Audio Mixer conservan vista de caja. Los controles RC del 4093 y 40106 son parte visual del mismo módulo y se ubican inmediatamente junto a sus salidas.
 
 Las cajas RC del 4093 y 40106 tienen botones `OCULTAR` / `MOSTRAR`. El plegado sólo afecta la presentación: el chip, los jacks, los parámetros y la simulación permanecen activos. `oscPanelCollapsed` vive en el propio módulo, por lo que entra en historial y templates.
 
@@ -90,7 +90,7 @@ Los cables continúan serializados como pares en `state.userCables`, pero ambos 
 
 `SignalEngine.connectionsFor()` consulta vecinos directos desde cualquiera de los extremos. `frequency()` recorre drivers de la red activa para metadatos, mientras `transitionFrequency()` atraviesa también puentes potencialmente cerrables. Los contadores usan esta segunda cota al interpolar el clock: aunque un 4066 esté abierto al final del intervalo, el motor sigue muestreando con resolución suficiente para detectar los flancos que cruzaron mientras estuvo cerrado.
 
-El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4017, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y el CD4017 con ascendentes.
+El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4017, estados monoestables de Gate to Trigger, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y el CD4017 con ascendentes.
 
 ### Fixed Logic
 
@@ -99,14 +99,41 @@ El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fa
 
 Sirve para polarizar entradas que en hardware deberían llevar pull-up o pull-down.
 
-### Cuatro pulsadores
+### Cuatro botones
 
-El módulo `buttons` tiene cuatro pulsadores momentáneos independientes y las salidas `out1` a `out4`. Un único switch configura la resistencia virtual de los cuatro canales:
+El módulo `buttons` tiene cuatro controles independientes, entradas `in1`–`in4` sin pull propio y salidas `out1`–`out4`. Un switch configura la resistencia virtual aplicada a cada salida cuando su control está libre:
 
-- pull-down: una salida libre permanece en LOW y pasa a HIGH mientras se pulsa;
-- pull-up: una salida libre permanece en HIGH y pasa a LOW mientras se pulsa.
+- pull-down: una salida libre permanece en LOW;
+- pull-up: una salida libre permanece en HIGH.
 
-El modo `pullUp` se guarda en historial y templates. Las pulsaciones son transitorias, se liberan al soltar el puntero o la tecla y no se guardan. También se pueden accionar con `Espacio` o `Enter`.
+El segundo switch elige `toggleMode`. En PULSADOR la salida sólo se activa mientras se mantiene el puntero, `Espacio` o `Enter`; ese estado usa `SignalEngine.runtime.momentaryButtons` y no se serializa. En TOGGLE, cada toque invierte `toggle1`–`toggle4`; estas posiciones forman parte del módulo, del historial y de los templates, y no cambian con `REINICIAR SIM`. Cambiar de comportamiento limpia los cuatro enclavamientos para volver a un estado predecible.
+
+El tercer switch guarda `signalMode` y elige la fuente del estado activo:
+
+- INTERNO: ignora `inN` y entrega el nivel opuesto al pull, manteniendo el comportamiento anterior;
+- SEÑAL: activo copia `inN` hacia `outN`; libre entrega el pull configurado.
+
+En SEÑAL, una entrada en `Z` cae al nivel del pull y una `X` se propaga. El valor se copia sin cuantizar, y `_frequency()` recorre el input del canal activo para conservar clocks. Los cuatro inputs siempre existen en la topología aunque INTERNO los muestre atenuados; así cambiar de fuente no recompila redes ni elimina cables. `signalMode` forma parte de historial y templates.
+
+### Gate to Trigger cuádruple
+
+El módulo `gateTrigger` declara cuatro entradas `in1`–`in4` con pull-down virtual y cuatro salidas `out1`–`out4`. Cada flanco ascendente inicia un pulso HIGH monoestable; el flanco descendente no dispara. `pulse1`–`pulse4` regulan independientemente el ancho entre 1 y 250 ms.
+
+`SignalEngine.runtime.gateToTrigger` guarda por contexto el último nivel, el final del pulso y la firma de red de cada canal. `_advanceEdgeRuntime()` interpola la entrada usando `transitionFrequency()` para no perder flancos entre cuadros. La salida vuelve a LOW al vencer el ancho aunque el gate continúe HIGH, y sólo otro flanco ascendente vuelve a dispararla. `_frequency()` conserva la tasa de la entrada como metadato del output.
+
+El runtime se reinicia y sincroniza junto con osciladores y contadores, pero nunca entra en templates. El modelo es un monoestable digital educativo: no simula capacitor, diodo, Schmitt trigger, tolerancias ni tiempos analógicos reales.
+
+### Monitor de ocho LEDs
+
+El módulo `leds` declara `in1`–`in8` como entradas lógicas con pull-down. No tiene ningún output ni modifica la red: `updateVisualOutputs()` también muestrea los elementos `[data-led-port]` y enciende sus indicadores de 28 px cuando `logicLevel()` resulta HIGH. Una entrada en contención muestra `X`.
+
+`params.color` admite `red`, `green`, `amber` o `blue`. El selector `[data-led-color-module]` entra al historial y al template; sólo afecta presentación.
+
+### DIODE OR 8→1
+
+El módulo `diodeOr` declara `in1`–`in8` con pull-down y la salida lógica `out`. `_localDrive()` reduce las ocho entradas mediante `_logicOr()`: cualquier HIGH domina, ocho LOW entregan LOW y `X` se conserva cuando no hay un HIGH conocido. Es una aproximación educativa de un combinador por diodos con resistencia de pull-down, no una suma analógica.
+
+La salida conserva los clocks y su frecuencia estimada es la suma acotada de las frecuencias de entrada. `outputDependsOn()` incluye las ocho entradas para que la detección de feedback pueda atravesar el módulo.
 
 ### Atenuador cuádruple
 
@@ -341,6 +368,25 @@ La clave `lunetta-selected-template-v1` guarda solamente el nombre elegido en el
 
 La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible aunque crezca la cantidad de módulos. En `base`, la etiqueta muestra `SOLO LECTURA` y los botones de sobrescritura y eliminación quedan deshabilitados. Para los demás templates, el borrado requiere dos clics sobre el mismo nombre: el primero arma `CONFIRMAR BORRADO` y el segundo elimina definitivamente el registro de `localStorage`. Si era el template actual, el patch permanece abierto como estado sin guardar y la selección persistida pasa a `base` para el próximo reload.
 
+### Exportación e importación JSON
+
+`EXPORTAR JSON` serializa el template seleccionado —no cambios temporales sin guardar— dentro de un paquete portable:
+
+```json
+{
+  "format": "lunetta-cmos-lab.templates",
+  "version": 1,
+  "exportedAt": "...",
+  "templates": [{ "version": 6, "name": "..." }]
+}
+```
+
+El nombre del archivo termina en `.lunetta.json`. `IMPORTAR JSON` acepta ese paquete, un array de templates o un template V6 individual. El archivo se limita a 5 MB, 128 templates, 256 módulos y 2048 cables por template.
+
+La importación valida tipos de módulo, IDs `uN`, posiciones, parámetros escalares, puertos declarados mediante `portDefinitions()`, direcciones de cable, ocupación de entradas/I/O, controles y señales observables. Completa parámetros ausentes con `moduleDefaults()` para que archivos anteriores incorporen defaults nuevos. No ejecuta contenido del JSON.
+
+Nunca reemplaza datos existentes: un nombre repetido se convierte en `nombre (importado)`, con numeración si hace falta. Una entrada llamada `base` se omite para preservar la copia canónica de solo lectura. Los templates válidos se agregan a `localStorage`, el primero queda seleccionado y el usuario decide cuándo abrirlo mediante `CARGAR`.
+
 ## Verificación automática
 
 Ejecutar:
@@ -354,7 +400,10 @@ node --test tests/module-model.test.mjs
 Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. Cubren:
 
 - Fixed Logic y Variable Clock;
-- cuatro pulsadores con pull-down/pull-up;
+- cuatro botones con pull-down/pull-up, modos pulsador/toggle e interruptor INTERNO/SEÑAL que conserva clocks;
+- Gate to Trigger cuádruple con detección de flanco, ancho 1–250 ms e independencia por canal;
+- monitor visual de ocho LEDs y sus cuatro colores;
+- combinador DIODE OR 8→1, clocks y propagación de `X`;
 - cuatro atenuadores independientes;
 - cuatro buffers independientes con cuatro copias aisladas por entrada;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
@@ -380,6 +429,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
 - canvas global sin pertenencia de módulos a protoboards y normalización del layout anterior;
 - tamaño persistente y muestreo adaptativo del analizador según `TIME/DIV`;
+- exportación/importación JSON versionada, validación, renombrado de duplicados y protección de `base`;
 - geometría 1:1 del SVG de cables dentro del canvas desplazable.
 - scroll sin reconstrucción del SVG y redibujado agrupado a un frame durante resize/arrastre.
 
@@ -389,7 +439,7 @@ Después de cambios en UI:
 
 1. Confirmar que un primer arranque carga `base` con Clock + CD4040 + Audio Mixer, y que `REINICIAR LAB` deja el canvas sin módulos.
 2. Confirmar que se repitan al menos seis protoboards decorativas, sin controles de selección o eliminación.
-3. Comprobar que la paleta muestra dieciocho tarjetas; agregar módulos con clic y arrastrarlos libremente incluso entre dos fondos de protoboard.
+3. Comprobar que la paleta muestra veintiuna tarjetas; agregar módulos con clic y arrastrarlos libremente incluso entre dos fondos de protoboard.
 4. Verificar encabezados angostos, coloreados y consistentes.
 5. Verificar que las cajas RC queden junto a las salidas del 4093/40106.
 6. Llevar clocks y osciladores a 1 Hz y 1800 Hz; activar LFO y comprobar 0,01 Hz y 10 Hz.
@@ -399,12 +449,16 @@ Después de cambios en UI:
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div y redimensionar el panel desde la esquina.
-13. Confirmar que `base` muestra `SOLO LECTURA`, no permite sobrescribir ni borrar y rechaza `base` como nombre en `GUARDAR COMO`. Crear otro template, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; recargar y confirmar que se restaura. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
+13. Confirmar que `base` muestra `SOLO LECTURA`, no permite sobrescribir ni borrar y rechaza `base` como nombre en `GUARDAR COMO`. Crear otro template, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
 16. Agregar un Buffer 4×4; conectar lógica, clock y CV a canales distintos, y comprobar sus cuatro copias sin interferencia entre ramas.
 17. Agregar un CD4051; comprobar sus nueve jacks I/O, seleccionar canales en ambos sentidos, inhibir la ruta y pasar un clock.
-18. Revisar errores de consola.
+18. Agregar 4 BUTTONS; probar PULSADOR/TOGGLE con pull-down y pull-up. Cambiar a SEÑAL, conectar un clock a `IN 1` y confirmar que `OUT 1` sólo lo copie mientras el canal esté activo; verificar también el fallback al pull con el input desconectado.
+19. Agregar Gate to Trigger; conectar un gate largo a `GATE 1`, observar `TRIG 1` en un LED y confirmar que WIDTH acorte o alargue el pulso sin sostenerlo durante todo el gate.
+20. Agregar 8 LEDS; conectar LOW, HIGH y un clock a entradas distintas, cambiar los cuatro colores y verificar que no exponga outputs.
+21. Agregar DIODE OR; reunir varias salidas Q del 4017, confirmar que cualquiera active OR OUT y observar esa combinación en un LED.
+22. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 

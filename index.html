@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Lunetta CMOS Lab</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css?v=36" />
+  <link rel="stylesheet" href="styles.css?v=40" />
 </head>
 <body>
   <div class="app-shell">
@@ -64,6 +64,12 @@
           <button id="loadTemplateBtn" class="btn" disabled>CARGAR</button>
           <button id="deleteTemplateBtn" class="btn danger" disabled>ELIMINAR TEMPLATE</button>
         </div>
+        <div class="template-transfer-actions">
+          <button id="exportTemplateBtn" class="btn" disabled>EXPORTAR JSON</button>
+          <button id="importTemplateBtn" class="btn">IMPORTAR JSON</button>
+          <input id="importTemplateFile" class="template-file-input" type="file" accept="application/json,.json" aria-label="Archivo JSON de templates" />
+        </div>
+        <div class="hint template-transfer-hint">Exporta el template seleccionado. Importar conserva los existentes y renombra duplicados.</div>
       </div>
 
       <div class="side-section compact builder-panel">
@@ -98,7 +104,7 @@
     </main>
   </div>
 
-  <script src="signal-engine.js?v=4"></script>
-  <script src="app.js?v=40"></script>
+  <script src="signal-engine.js?v=7"></script>
+  <script src="app.js?v=44"></script>
 </body>
 </html>

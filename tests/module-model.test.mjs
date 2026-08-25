@@ -73,6 +73,24 @@ function createScopeResizeMath(){
   return context.resizeScope;
 }
 
+function createTemplateTransfer(){
+  const start=appSource.indexOf("const templateExportFormat='lunetta-cmos-lab.templates'");
+  const end=appSource.indexOf('function exportSelectedTemplate');
+  assert.notEqual(start,-1,'No se encontró el formato de exportación de templates');
+  assert.notEqual(end,-1,'No se encontró el final de los helpers de importación');
+  const defaults={clock:{freq:120,shape:.5,lfoMode:false},leds:{color:'red'}},context={
+    moduleCatalog:{clock:{},leds:{}},
+    moduleDefaults:type=>structuredClone(defaults[type]||{}),
+    normalizedCanvasModules:snapshot=>structuredClone(snapshot?.modules||[]),
+    portDefinitions:module=>module.type==='clock'?{out:{direction:'output'}}:{in1:{direction:'input'}},
+    normalizeScopeTargets:values=>[...new Set(values)].slice(-6),
+    isBaseTemplate:name=>String(name||'').trim().toLowerCase()==='base'
+  };
+  vm.createContext(context);
+  vm.runInContext(`${appSource.slice(start,end)}globalThis.transfer={templateExportFormat,templateExportVersion,importedTemplateEntries,normalizedImportedTemplateName,uniqueImportedTemplateName,sanitizedImportedTemplate,templateExportFileName};`,context);
+  return context.transfer;
+}
+
 const logic={id:'logic',type:'logic',params:{}};
 const clock={id:'clock',type:'clock',params:{freq:10,shape:.5}};
 
@@ -282,6 +300,112 @@ test('El módulo de cuatro pulsadores invierte su estado entre pull-down y pull-
   model.clearMomentaryButtonRuntime();
   assert.equal(model.signal('buttons.out4',.05),1);
   assert.equal(model.freqOfOutput('buttons.out1'),0,'Los pulsadores no deben incorporar osciladores');
+});
+
+test('El módulo de botones puede enclavar cada canal en modo toggle',()=>{
+  const buttons={id:'buttons',type:'buttons',params:{pullUp:false,toggleMode:true,toggle1:false,toggle2:false,toggle3:false,toggle4:false}},model=createModel([buttons]);
+  assert.equal(model.signal('buttons.out2',0),0);
+  const runtimeButtons=model.modules[0];runtimeButtons.params.toggle2=true;model.engine.invalidateSamples();
+  assert.equal(model.signal('buttons.out2',.01),1,'Toggle activo debe invertir el nivel de reposo');
+  assert.equal(model.signal('buttons.out1',.01),0,'Los enclavamientos deben ser independientes');
+  runtimeButtons.params.toggle2=false;runtimeButtons.params.pullUp=true;model.engine.invalidateSamples();
+  assert.equal(model.signal('buttons.out2',.02),1,'Con pull-up, toggle libre debe quedar HIGH');
+  runtimeButtons.params.toggle2=true;model.engine.invalidateSamples();
+  assert.equal(model.signal('buttons.out2',.03),0,'Con pull-up, toggle activo debe llevar la salida a LOW');
+  assert.ok(appSource.includes('data-toggle-button-behavior="${module.id}"'));
+  assert.ok(appSource.includes("pushHistory(`alternar ${moduleId}.out${channel}`)"),'Cada toggle debe entrar al historial');
+});
+
+test('El módulo de botones puede conmutar cuatro señales externas sobre el nivel de pull',()=>{
+  let buttons={id:'buttons',type:'buttons',params:{pullUp:false,toggleMode:false,signalMode:true}};const model=createModel([logic,clock,buttons]);
+  for(let channel=1;channel<=4;channel++){
+    assert.equal(model.engine.portInfo(`buttons.in${channel}`).direction,'input');
+    assert.equal(model.signal(`buttons.out${channel}`,0),0,'Con pull-down cada canal libre debe quedar LOW');
+  }
+
+  model.connect('logic.high','buttons.in1');model.connect('logic.low','buttons.in2');model.connect('clock.out','buttons.in3');
+  model.setMomentaryButton('buttons.out1',true);model.setMomentaryButton('buttons.out2',true);model.setMomentaryButton('buttons.out3',true);
+  assert.equal(model.signal('buttons.out1',.01),1,'Activo debe copiar HIGH desde IN 1');
+  assert.equal(model.signal('buttons.out2',.01),0,'Activo debe copiar LOW desde IN 2');
+  assert.equal(model.signal('buttons.out3',.01),model.signal('clock.out',.01),'Activo debe copiar el clock instantáneo');
+  assert.equal(model.signal('buttons.out3',.06),model.signal('clock.out',.06));
+  assert.equal(model.freqOfOutput('buttons.out3'),10,'La salida activa debe conservar la frecuencia de la entrada');
+  model.setMomentaryButton('buttons.out4',true);
+  assert.equal(model.signal('buttons.out4',.07),0,'Una entrada desconectada debe caer al pull-down');
+
+  buttons=model.modules.find(module=>module.id==='buttons');buttons.params.pullUp=true;model.engine.invalidateSamples();
+  model.setMomentaryButton('buttons.out1',false);model.setMomentaryButton('buttons.out4',false);
+  assert.equal(model.signal('buttons.out1',.08),1,'En reposo debe aplicarse pull-up aunque IN tenga otra señal');
+  model.setMomentaryButton('buttons.out2',true);assert.equal(model.signal('buttons.out2',.09),0,'Con pull-up, activo todavía debe copiar un LOW externo');
+  model.setMomentaryButton('buttons.out4',true);assert.equal(model.signal('buttons.out4',.09),1,'IN desconectado debe caer al pull-up');
+
+  buttons.params.pullUp=false;buttons.params.signalMode=false;model.engine.invalidateSamples();
+  model.setMomentaryButton('buttons.out2',true);
+  assert.equal(model.signal('buttons.out2',.1),1,'En modo interno debe ignorar IN y usar el nivel opuesto al pull');
+  assert.ok(appSource.includes('data-toggle-button-source="${module.id}"'));
+  assert.ok(appSource.includes("builderJack(module,`in${channel}`,`IN ${channel}`"));
+});
+
+test('Gate to Trigger genera cuatro pulsos independientes de ancho ajustable por flanco ascendente',()=>{
+  const trigger={id:'trigger',type:'gateTrigger',params:{pulse1:20,pulse2:50,pulse3:10,pulse4:250}},model=createModel([logic,clock,trigger]);
+  for(let channel=1;channel<=4;channel++){
+    assert.equal(model.engine.portInfo(`trigger.in${channel}`).direction,'input');
+    assert.equal(model.engine.portInfo(`trigger.out${channel}`).direction,'output');
+    assert.equal(model.signal(`trigger.out${channel}`,0),0,'Una entrada libre debe quedar en LOW');
+  }
+
+  model.connect('clock.out','trigger.in1');
+  assert.equal(model.signal('trigger.out1',0),1,'El HIGH inicial debe producir un trigger');
+  assert.equal(model.signal('trigger.out1',.019),1);
+  assert.equal(model.signal('trigger.out1',.021),0,'El trigger debe terminar aunque el gate continúe HIGH');
+  assert.equal(model.signal('clock.out',.021),1,'El gate de prueba todavía debe estar HIGH');
+  assert.equal(model.signal('trigger.out1',.06),0,'El flanco descendente no debe disparar');
+  assert.equal(model.signal('trigger.out1',.101),1,'Un nuevo flanco ascendente debe volver a disparar');
+  assert.equal(model.signal('trigger.out1',.122),0);
+  assert.equal(model.freqOfOutput('trigger.out1'),10,'La frecuencia estimada debe conservar la tasa de triggers de entrada');
+
+  model.connect('logic.high','trigger.in2');
+  assert.equal(model.signal('trigger.out2',0),1);
+  assert.equal(model.signal('trigger.out2',.04),1,'El segundo canal debe respetar sus 50 ms');
+  assert.equal(model.signal('trigger.out2',.051),0);
+  assert.equal(model.signal('trigger.out3',.051),0,'Los canales no deben interferirse');
+  assert.ok(model.engine.runtimeSnapshot().gateToTrigger>=2);
+  assert.ok(appSource.includes('function builderGateTrigger(module)'));
+  assert.ok(appSource.includes("builderKnob(module,`pulse${channel}`,'WIDTH',1,250,'ms')"));
+  assert.match(stylesSource,/\.builder-gateTrigger\{width:430px\}/);
+});
+
+test('El monitor de ocho LEDs recibe ocho señales lógicas independientes',()=>{
+  const model=createModel([logic,{id:'leds',type:'leds',params:{color:'green'}}]);
+  for(let channel=1;channel<=8;channel++)assert.equal(model.signal(`leds.in${channel}`,0),0,'Cada entrada libre debe usar pull-down');
+  model.connect('logic.high','leds.in3');
+  assert.equal(model.signal('leds.in3',.01),1);
+  assert.equal(model.signal('leds.in2',.01),0);
+  assert.equal(model.engine.portInfo('leds.in3').direction,'input');
+  assert.equal(model.engine.portInfo('leds.out'),null,'El monitor no debe introducir una salida eléctrica');
+  assert.ok(appSource.includes('function builderLedMonitor(module)'));
+  assert.ok(appSource.includes('data-led-color-module="${module.id}"'));
+  assert.ok(appSource.includes("$$('[data-led-port]').forEach"),'Los LEDs deben actualizarse desde el frame visual');
+  assert.match(stylesSource,/\.monitor-led\{[^}]*width:28px;height:28px/,'Los LEDs visuales deben superar el tamaño de los jacks');
+});
+
+test('El combinador por diodos implementa OR lógico de ocho entradas sin mezclar amplitudes',()=>{
+  const diode={id:'diode',type:'diodeOr',params:{}},model=createModel([logic,clock,diode]);
+  assert.equal(model.signal('diode.out',0),0,'Ocho entradas libres con pull-down deben producir LOW');
+  model.connect('logic.high','diode.in6');
+  assert.equal(model.signal('diode.out',.01),1,'Un solo HIGH debe dominar la salida');
+  assert.equal(model.engine.portInfo('diode.out').direction,'output');
+
+  const clocked=createModel([clock,{id:'diode',type:'diodeOr',params:{}}]);clocked.connect('clock.out','diode.in2');
+  assert.equal(clocked.freqOfOutput('diode.out'),10);
+  assert.equal(clocked.signal('diode.out',.01),1);assert.equal(clocked.signal('diode.out',.06),0);
+
+  const unknown=createModel([logic,{id:'logic2',type:'logic',params:{}},{id:'diode',type:'diodeOr',params:{}}]);unknown.connectNet('logic.high','diode.in1');unknown.connectNet('logic.low','diode.in1');
+  assert.equal(unknown.signal('diode.out',.02),unknown.SIGNAL_X,'Una entrada en contención debe propagarse como X si ninguna otra está HIGH');
+  unknown.connect('logic2.high','diode.in8');
+  assert.equal(unknown.signal('diode.out',.03),1,'Un HIGH conocido debe dominar a entradas desconocidas, como en OR');
+  assert.ok(appSource.includes('function builderDiodeOr(module)'));
+  assert.ok(appSource.includes("diodeOr:{label:'8× DIODE OR'"));
 });
 
 test('El atenuador cuádruple regula cuatro señales sin mezclarlas',()=>{
@@ -645,6 +769,33 @@ test('Templates separa Guardar cambios, Guardar como y borrado confirmado',()=>{
   assert.ok(appSource.includes("rememberSelectedTemplate(event.target.value||null)"),'El selector debe persistirse aunque todavía no se haya cargado');
   assert.ok(appSource.includes("button.textContent='CONFIRMAR BORRADO'"));
   assert.ok(appSource.includes('writeTemplates(templates.filter(template=>template.name!==name))'));
+});
+
+test('Templates se exportan en JSON versionado y se importan sin sobrescribir nombres ni base',()=>{
+  const transfer=createTemplateTransfer(),raw={name:'Mi Patch',builder:{modules:[
+    {id:'u1',type:'clock',x:-50,y:20,params:{freq:42}},
+    {id:'u2',type:'leds',x:400,y:80,params:{color:'blue'}}
+  ]},userCables:[['u1.out','u2.in1'],['u1.invalid','u2.in1'],['u1.out','u2.in1']],scopeTargets:['u1.out','u2.in1'],controls:{masterLevel:2,scopeTimeDiv:.001,scopeWidth:1200,scopeHeight:100}};
+  const bundle={format:transfer.templateExportFormat,version:transfer.templateExportVersion,templates:[raw]};
+  assert.equal(transfer.importedTemplateEntries(bundle).length,1);
+  assert.equal(transfer.importedTemplateEntries(raw).length,1,'También debe aceptar un template individual');
+  assert.throws(()=>transfer.importedTemplateEntries({foo:'bar'}),/Formato de templates no reconocido/);
+  assert.equal(transfer.uniqueImportedTemplateName('Mi Patch',new Set(['mi patch'])),'Mi Patch (importado)');
+  assert.equal(transfer.uniqueImportedTemplateName('base',new Set()),'','Base nunca debe importarse sobre la copia canónica');
+  assert.ok(transfer.uniqueImportedTemplateName('Nombre extremadamente largo para importar templates',new Set(['otro'])).length<=32);
+
+  const imported=transfer.sanitizedImportedTemplate(raw,'Mi Patch (importado)');
+  assert.equal(imported.version,6);assert.equal(imported.name,'Mi Patch (importado)');assert.equal(imported.builder.modules.length,2);assert.equal(imported.builder.nextModule,3);
+  assert.equal(imported.builder.modules[0].x,24,'Las posiciones importadas deben quedar dentro del canvas');
+  assert.equal(imported.builder.modules[0].params.freq,42);assert.equal(imported.builder.modules[0].params.shape,.5,'Los parámetros nuevos deben completar defaults');
+  assert.deepEqual(structuredClone(imported.userCables),[['u1.out','u2.in1']]);
+  assert.deepEqual(structuredClone(imported.scopeTargets),['u1.out'],'Sólo deben conservarse puertos observables válidos');
+  assert.equal(imported.controls.masterLevel,1);assert.equal(imported.controls.scopeWidth,900);assert.equal(imported.controls.scopeHeight,220);
+  assert.equal(transfer.templateExportFileName('Ácido / Patch'),'Acido-Patch.lunetta.json');
+  assert.ok(indexSource.includes('id="exportTemplateBtn"')&&indexSource.includes('EXPORTAR JSON'));
+  assert.ok(indexSource.includes('id="importTemplateFile"')&&indexSource.includes('accept="application/json,.json"'));
+  assert.ok(appSource.includes('new Blob([JSON.stringify(payload,null,2)]'));
+  assert.ok(appSource.includes("reserved.add(name);imported.push(name)"),'Cada nombre importado debe reservarse para evitar colisiones dentro del mismo archivo');
 });
 
 test('Base es de solo lectura y los demás templates admiten escritura y borrado',()=>{

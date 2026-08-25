@@ -15,7 +15,10 @@ const moduleCatalog={
   '4051':{label:'CD4051 · MUX/DEMUX 8:1',shortLabel:'4051',defaults:{}},
   '4066':{label:'CD4066 · QUAD BILATERAL SWITCH',shortLabel:'4066',defaults:{}},
   logic:{label:'FIXED LOGIC',shortLabel:'LOGIC',defaults:{}},
-  buttons:{label:'4 BUTTONS · PULL UP/DOWN',shortLabel:'4 BUTTONS',defaults:{pullUp:false}},
+  buttons:{label:'4 BUTTONS · PULL / TOGGLE / INPUT',shortLabel:'4 BUTTONS',defaults:{pullUp:false,toggleMode:false,signalMode:false,toggle1:false,toggle2:false,toggle3:false,toggle4:false}},
+  gateTrigger:{label:'4× GATE TO TRIGGER',shortLabel:'GATE → TRIG',defaults:{pulse1:20,pulse2:20,pulse3:20,pulse4:20}},
+  leds:{label:'8 LED MONITOR',shortLabel:'8 LEDS',defaults:{color:'red'}},
+  diodeOr:{label:'8× DIODE OR',shortLabel:'DIODE OR',defaults:{}},
   attenuator:{label:'4× ATTENUATOR · IN/OUT',shortLabel:'4 ATTEN',defaults:{gain1:1,gain2:1,gain3:1,gain4:1}},
   buffer:{label:'4× BUFFER · 1→4',shortLabel:'4 BUFFER',defaults:{}},
   and:{label:'AND · LOGIC GATE',shortLabel:'AND',defaults:{}},
@@ -35,7 +38,10 @@ const modulePaletteMeta={
   '4051':{code:'CD4051',detail:'MUX 8:1',kind:'chip',tone:'brown'},
   '4066':{code:'CD4066',detail:'4× SWITCH',kind:'chip',tone:'indigo'},
   logic:{code:'HIGH/LOW',detail:'FIXED LOGIC',kind:'box',tone:'red'},
-  buttons:{code:'4 BUTTONS',detail:'PULL ↑ / ↓',kind:'box',tone:'orange'},
+  buttons:{code:'4 BUTTONS',detail:'PUSH · TOGGLE · IN',kind:'box',tone:'orange'},
+  gateTrigger:{code:'GATE → TRIG',detail:'4× WIDTH',kind:'box',tone:'trigger'},
+  leds:{code:'8 LEDS',detail:'HIGH MONITOR',kind:'box',tone:'led'},
+  diodeOr:{code:'DIODE OR',detail:'8 → 1',kind:'box',tone:'diode'},
   attenuator:{code:'4× ATTEN',detail:'IN · LEVEL · OUT',kind:'box',tone:'violet'},
   buffer:{code:'4× BUFFER',detail:'4 × (1→4)',kind:'box',tone:'navy'},
   and:{code:'AND',detail:'A · B',kind:'box',tone:'blue'},
@@ -112,7 +118,7 @@ function undo(){
 function allCables(){
   return state.userCables.map((x,i)=>({from:x[0],to:x[1],index:i}));
 }
-const {SignalEngine,isHighImpedance,isUnknown: isUnknownSignal,signalNumber,logicLevel}=globalThis.LunettaSignalEngine;
+const {SignalEngine,isHighImpedance,isUnknown: isUnknownSignal,signalNumber,logicLevel,portDefinitions}=globalThis.LunettaSignalEngine;
 const signalEngine=new SignalEngine();
 const divider4040PortPattern=/^q(?:10|[1-9])$/;
 const logicGateTypes=new Set(['and','or','not','nand','xor']);
@@ -183,12 +189,27 @@ function builderLogicGate(module){
   return `<div class="logic-gate-layout"><div class="gate-inputs">${inputs.map(([port,label])=>builderJack(module,port,label)).join('')}</div><div class="logic-gate-symbol">${module.type.toUpperCase()}</div><div class="gate-output">${builderJack(module,'out','OUT','output')}</div></div><div class="gate-default-note">INPUT${inputs.length>1?'S':''} SIN CABLE = LOW</div>`;
 }
 function builderButtons(module){
-  const pullUp=Boolean(module.params.pullUp),defaultLevel=pullUp?'HIGH':'LOW',pressedLevel=pullUp?'LOW':'HIGH';
+  const pullUp=Boolean(module.params.pullUp),toggleMode=Boolean(module.params.toggleMode),signalMode=Boolean(module.params.signalMode),defaultLevel=pullUp?'HIGH':'LOW',activeLevel=signalMode?'IN N':pullUp?'LOW':'HIGH';
   const channels=Array.from({length:4},(_,index)=>{
-    const channel=index+1,port=`${module.id}.out${channel}`;
-    return `<div class="logic-button-channel"><button class="logic-push-button" data-momentary-port="${port}" aria-label="Pulsador ${channel}" aria-pressed="false"><span>${channel}</span></button>${builderJack(module,`out${channel}`,`OUT ${channel}`,'output',true)}</div>`;
+    const channel=index+1,port=`${module.id}.out${channel}`,active=toggleMode&&Boolean(module.params[`toggle${channel}`]);
+    return `<div class="logic-button-channel"><div class="button-signal-input${signalMode?' is-active':''}">${builderJack(module,`in${channel}`,`IN ${channel}`,'input',true)}</div><button class="logic-push-button${active?' is-pressed':''}" data-momentary-port="${port}" data-button-module="${module.id}" data-button-channel="${channel}" aria-label="${toggleMode?'Toggle':'Pulsador'} ${channel}" aria-pressed="${active}"><span>${channel}</span></button>${builderJack(module,`out${channel}`,`OUT ${channel}`,'output',true)}</div>`;
   }).join('');
-  return `<div class="button-pull-selector"><b class="${pullUp?'':'active'}">PULL-DOWN</b><button class="pull-mode-switch${pullUp?' is-up':''}" type="button" role="switch" data-toggle-button-pull="${module.id}" aria-checked="${pullUp}" aria-label="Cambiar entre pull-down y pull-up"><span></span></button><b class="${pullUp?'active':''}">PULL-UP</b></div><div class="button-level-note">LIBRE = ${defaultLevel} · PULSADO = ${pressedLevel}</div><div class="logic-button-grid">${channels}</div>`;
+  return `<div class="button-selectors"><div class="button-pull-selector"><b class="${pullUp?'':'active'}">PULL-DOWN</b><button class="pull-mode-switch${pullUp?' is-up':''}" type="button" role="switch" data-toggle-button-pull="${module.id}" aria-checked="${pullUp}" aria-label="Cambiar entre pull-down y pull-up"><span></span></button><b class="${pullUp?'active':''}">PULL-UP</b></div><div class="button-behavior-selector"><b class="${toggleMode?'':'active'}">PULSADOR</b><button class="behavior-mode-switch${toggleMode?' is-toggle':''}" type="button" role="switch" data-toggle-button-behavior="${module.id}" aria-checked="${toggleMode}" aria-label="Cambiar entre pulsador y toggle"><span></span></button><b class="${toggleMode?'active':''}">TOGGLE</b></div><div class="button-source-selector"><b class="${signalMode?'':'active'}">INTERNO</b><button class="source-mode-switch${signalMode?' is-signal':''}" type="button" role="switch" data-toggle-button-source="${module.id}" aria-checked="${signalMode}" aria-label="Cambiar entre nivel interno y señal de entrada"><span></span></button><b class="${signalMode?'active':''}">SEÑAL</b></div></div><div class="button-level-note">LIBRE = ${defaultLevel} · ACTIVO = ${activeLevel}</div><div class="logic-button-grid">${channels}</div>`;
+}
+function builderGateTrigger(module){
+  const channels=Array.from({length:4},(_,index)=>{const channel=index+1;return `<div class="gate-trigger-channel"><b>CH ${channel}</b>${builderJack(module,`in${channel}`,`GATE ${channel}`,'input',true)}${builderKnob(module,`pulse${channel}`,'WIDTH',1,250,'ms')}${builderJack(module,`out${channel}`,`TRIG ${channel}`,'output',true)}</div>`;}).join('');
+  return `<div class="gate-trigger-grid">${channels}</div><div class="gate-trigger-note">FLANCO ↑ → PULSO 1–250 ms · NO RETRIGGER MIENTRAS GATE SIGA HIGH</div>`;
+}
+const ledMonitorColors={red:'ROJO',green:'VERDE',amber:'ÁMBAR',blue:'AZUL'};
+function normalizedLedColor(color){return color in ledMonitorColors?color:'red';}
+function builderLedMonitor(module){
+  const color=normalizedLedColor(module.params.color),channels=Array.from({length:8},(_,index)=>{const channel=index+1,port=`${module.id}.in${channel}`;return `<div class="led-monitor-channel">${builderJack(module,`in${channel}`,`IN ${channel}`,'input',true)}<span class="monitor-led" data-led-port="${port}" role="img" aria-label="LED ${channel}"></span><b>${channel}</b></div>`;}).join('');
+  const options=Object.entries(ledMonitorColors).map(([value,label])=>`<option value="${value}"${value===color?' selected':''}>${label}</option>`).join('');
+  return `<div class="led-monitor-panel led-color-${color}"><label class="led-color-selector">COLOR <select data-led-color-module="${module.id}" aria-label="Color de los LEDs">${options}</select></label><div class="led-monitor-grid">${channels}</div><div class="led-monitor-note">8 ENTRADAS LÓGICAS · HIGH = LED ENCENDIDO</div></div>`;
+}
+function builderDiodeOr(module){
+  const inputs=Array.from({length:8},(_,index)=>{const channel=index+1;return `<div class="diode-or-channel">${builderJack(module,`in${channel}`,`IN ${channel}`,'input',true)}<span class="diode-symbol" aria-hidden="true">▷│</span></div>`;}).join('');
+  return `<div class="diode-or-inputs">${inputs}</div><div class="diode-or-bus"><span>DIODES</span><i></i><b>OR</b><i></i></div><div class="diode-or-output">${builderJack(module,'out','OR OUT','output',true)}</div><div class="diode-or-note">HIGH EN CUALQUIER INPUT = HIGH · SIN SUMA DE AMPLITUD</div>`;
 }
 function builderAttenuator(module){
   const channels=Array.from({length:4},(_,index)=>{
@@ -220,6 +241,9 @@ function builderModuleBody(module){
   }
   if(module.type==='logic')return `<div class="builder-port-grid cols-2">${builderJack(module,'high','+ HIGH','output',true)}${builderJack(module,'low','– LOW','output',true)}</div>`;
   if(module.type==='buttons')return builderButtons(module);
+  if(module.type==='gateTrigger')return builderGateTrigger(module);
+  if(module.type==='leds')return builderLedMonitor(module);
+  if(module.type==='diodeOr')return builderDiodeOr(module);
   if(module.type==='attenuator')return builderAttenuator(module);
   if(module.type==='buffer')return builderBuffer(module);
   if(logicGateTypes.has(module.type))return builderLogicGate(module);
@@ -246,8 +270,8 @@ function builderModuleBody(module){
   if(module.type==='audioMixer')return `<div class="builder-fader-grid cols-6">${Array.from({length:6},(_,i)=>builderFader(module,`gain${i+1}`,i+1)).join('')}</div><div class="builder-section-label">AUDIO BUS</div>${builderJack(module,'out','MIX OUT','output')}`;
   return '';
 }
-function builderModuleHeight(type){return ({'4051':320,'4066':250,logic:125,buttons:190,attenuator:220,buffer:265,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4017':315,'4093':295,'40106':345,cvMixer:175,audioMixer:175})[type]||190;}
-function builderModuleWidth(type){return ({'4051':480,'4066':390,logic:200,buttons:330,attenuator:410,buffer:470,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4017':380,'4093':550,'40106':580,cvMixer:430,audioMixer:420})[type]||260;}
+function builderModuleHeight(type){return ({'4051':320,'4066':250,logic:125,buttons:285,gateTrigger:235,leds:195,diodeOr:190,attenuator:220,buffer:265,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4017':315,'4093':295,'40106':345,cvMixer:175,audioMixer:175})[type]||190;}
+function builderModuleWidth(type){return ({'4051':480,'4066':390,logic:200,buttons:350,gateTrigger:430,leds:520,diodeOr:500,attenuator:410,buffer:470,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4017':380,'4093':550,'40106':580,cvMixer:430,audioMixer:420})[type]||260;}
 function builderModuleMarkup(module){
   const spec=moduleCatalog[module.type];
   return `<div class="builder-module builder-${module.type}${builderChipTypes.has(module.type)?' builder-chip-module':''}" data-module-id="${module.id}" style="left:${module.x}px;top:${module.y}px"><div class="module-tag"><span class="module-title">MOVER · ${escapeHtml(spec.shortLabel)}</span><span class="module-instance">${module.id.toUpperCase()}</span><button class="module-remove" data-remove-module="${module.id}" title="Quitar módulo" aria-label="Quitar ${escapeHtml(spec.label)}">×</button></div><div class="builder-module-body">${builderModuleBody(module)}</div></div>`;
@@ -300,6 +324,27 @@ function toggleButtonPull(moduleId){
   const module=builder.modules.find(item=>item.id===moduleId);if(!module||module.type!=='buttons')return;
   pushHistory(`cambiar resistencia de ${moduleId}`);clearMomentaryButtonRuntime(moduleId);module.params.pullUp=!module.params.pullUp;renderBuilder();
   announce(`${moduleId.toUpperCase()}: ${module.params.pullUp?'pull-up, libre HIGH y pulsado LOW':'pull-down, libre LOW y pulsado HIGH'}.`);
+}
+function toggleButtonBehavior(moduleId){
+  const module=builder.modules.find(item=>item.id===moduleId);if(!module||module.type!=='buttons')return;
+  pushHistory(`cambiar comportamiento de ${moduleId}`);clearMomentaryButtonRuntime(moduleId);module.params.toggleMode=!Boolean(module.params.toggleMode);for(let channel=1;channel<=4;channel++)module.params[`toggle${channel}`]=false;signalEngine.invalidateSamples();renderBuilder();
+  announce(`${moduleId.toUpperCase()}: modo ${module.params.toggleMode?'TOGGLE, cada toque alterna el estado':'PULSADOR, activo sólo mientras se mantiene presionado'}.`);
+}
+function toggleButtonSource(moduleId){
+  const module=builder.modules.find(item=>item.id===moduleId);if(!module||module.type!=='buttons')return;
+  pushHistory(`cambiar fuente de ${moduleId}`);clearMomentaryButtonRuntime(moduleId);module.params.signalMode=!Boolean(module.params.signalMode);signalEngine.invalidateSamples();renderBuilder();
+  announce(`${moduleId.toUpperCase()}: fuente ${module.params.signalMode?'SEÑAL, activo copia IN y libre usa el pull':'INTERNA, activo usa el nivel opuesto al pull'}.`);
+}
+function toggleButtonState(moduleId,channel){
+  const module=builder.modules.find(item=>item.id===moduleId);if(!module||module.type!=='buttons'||!module.params.toggleMode)return;
+  pushHistory(`alternar ${moduleId}.out${channel}`);module.params[`toggle${channel}`]=!Boolean(module.params[`toggle${channel}`]);signalEngine.invalidateSamples();
+  const button=document.querySelector(`[data-button-module="${moduleId}"][data-button-channel="${channel}"]`);if(button)syncButtonControlVisual(button);
+  announce(`${moduleId.toUpperCase()} · OUT ${channel}: ${module.params[`toggle${channel}`]?'ACTIVO':'LIBRE'}.`);
+}
+function updateLedMonitorColor(moduleId,color){
+  const module=builder.modules.find(item=>item.id===moduleId);if(!module||module.type!=='leds')return;
+  const normalized=normalizedLedColor(color);if(module.params.color===normalized)return;
+  pushHistory(`cambiar color de LEDs de ${moduleId}`);module.params.color=normalized;renderBuilder();announce(`${moduleId.toUpperCase()}: LEDs en color ${ledMonitorColors[normalized]}.`);
 }
 function toggleOscillatorPanel(moduleId){
   const module=builder.modules.find(item=>item.id===moduleId);if(!module||!['4093','40106'].includes(module.type))return;
@@ -375,10 +420,69 @@ function renderTemplateOptions(selected=state.templateName||readSelectedTemplate
   select.innerHTML=templates.length?templates.map(template=>`<option value="${escapeHtml(template.name)}">${escapeHtml(template.name)}${isBaseTemplate(template.name)?' · SOLO LECTURA':''}</option>`).join(''):'<option value="">Sin templates guardados</option>';
   const preferred=templates.some(template=>template.name===selected)?selected:templates.some(template=>template.name==='base')?'base':templates[0]?.name||'';
   if(preferred)select.value=preferred;
-  const hasTemplates=templates.length>0;select.disabled=!hasTemplates;$('#loadTemplateBtn').disabled=!hasTemplates;$('#deleteTemplateBtn').disabled=!hasTemplates;resetTemplateDeleteConfirmation();
+  const hasTemplates=templates.length>0;select.disabled=!hasTemplates;$('#loadTemplateBtn').disabled=!hasTemplates;$('#deleteTemplateBtn').disabled=!hasTemplates;$('#exportTemplateBtn').disabled=!hasTemplates;resetTemplateDeleteConfirmation();
   updateCurrentTemplateLabel();
 }
 function currentTemplate(name){return {version:6,name,updatedAt:new Date().toISOString(),scopeTarget:state.scopeTarget,scopeTargets:[...state.scopeTargets],userCables:cloneData(state.userCables),controls:Object.fromEntries(patchControlKeys.map(key=>[key,state[key]])),builder:builderSnapshot()};}
+const templateExportFormat='lunetta-cmos-lab.templates',templateExportVersion=1,maximumImportedTemplates=128,maximumImportedModules=256,maximumImportedCables=2048;
+function importedTemplateEntries(payload){
+  if(Array.isArray(payload))return payload;
+  if(payload&&typeof payload==='object'&&payload.format===templateExportFormat&&payload.version===templateExportVersion&&Array.isArray(payload.templates))return payload.templates;
+  if(payload&&typeof payload==='object'&&payload.builder)return [payload];
+  throw new Error('Formato de templates no reconocido');
+}
+function normalizedImportedTemplateName(value){return String(value??'').trim().replace(/\s+/g,' ').slice(0,32);}
+function uniqueImportedTemplateName(value,reservedNames){
+  const name=normalizedImportedTemplateName(value);if(!name||isBaseTemplate(name))return '';
+  const reserved=new Set([...reservedNames].map(item=>String(item).toLowerCase()));if(!reserved.has(name.toLowerCase()))return name;
+  for(let index=1;index<1000;index++){const suffix=index===1?' (importado)':` (importado ${index})`,candidate=`${name.slice(0,Math.max(1,32-suffix.length)).trim()}${suffix}`;if(!reserved.has(candidate.toLowerCase()))return candidate;}
+  return '';
+}
+function sanitizedImportedParams(type,value){
+  const safe={};if(value&&typeof value==='object')for(const [key,param] of Object.entries(value))if(/^[A-Za-z][A-Za-z0-9]*$/.test(key)&&(typeof param==='boolean'||typeof param==='string'||Number.isFinite(param)))safe[key]=param;
+  return {...moduleDefaults(type),...safe};
+}
+function sanitizedImportedControls(value){
+  const source=value&&typeof value==='object'?value:{},timeDivisions=new Set([.0005,.001,.002,.005,.01,.02,.05,.1,.2]);
+  const masterLevel=Number(source.masterLevel),scopeTimeDiv=Number(source.scopeTimeDiv),scopeWidth=Number(source.scopeWidth),scopeHeight=Number(source.scopeHeight);
+  return {masterLevel:Number.isFinite(masterLevel)?Math.max(0,Math.min(1,masterLevel)):.58,scopeTimeDiv:timeDivisions.has(scopeTimeDiv)?scopeTimeDiv:.05,scopeWidth:Number.isFinite(scopeWidth)?Math.max(320,Math.min(900,scopeWidth)):470,scopeHeight:Number.isFinite(scopeHeight)?Math.max(220,Math.min(700,scopeHeight)):225};
+}
+function sanitizedImportedTemplate(value,name){
+  if(!value||typeof value!=='object'||!value.builder||typeof value.builder!=='object')throw new Error('Template incompleto');
+  const rawModules=normalizedCanvasModules(value.builder);if(rawModules.length>maximumImportedModules)throw new Error('Demasiados módulos');
+  const ids=new Set(),modules=rawModules.map(raw=>{
+    if(!raw||typeof raw!=='object'||!moduleCatalog[raw.type]||!/^u[1-9]\d*$/.test(String(raw.id))||ids.has(String(raw.id)))throw new Error('Módulo inválido');
+    const id=String(raw.id),x=Number(raw.x),y=Number(raw.y);ids.add(id);
+    return {id,type:raw.type,x:Number.isFinite(x)?Math.max(24,Math.min(1220,x)):45,y:Number.isFinite(y)?Math.max(24,Math.min(100000,y)):78,params:sanitizedImportedParams(raw.type,raw.params)};
+  });
+  const portSpecs=new Map();for(const module of modules)for(const [port,spec] of Object.entries(portDefinitions(module)))portSpecs.set(`${module.id}.${port}`,spec);
+  const cables=[],occupied=new Set(),rawCables=Array.isArray(value.userCables)?value.userCables:[];if(rawCables.length>maximumImportedCables)throw new Error('Demasiados cables');
+  for(const cable of rawCables){
+    if(!Array.isArray(cable)||cable.length!==2)continue;let [from,to]=cable.map(String),fromSpec=portSpecs.get(from),toSpec=portSpecs.get(to);
+    if(!fromSpec||!toSpec)continue;
+    if(!['output','io'].includes(fromSpec.direction)&&['output','io'].includes(toSpec.direction)){[from,to]=[to,from];[fromSpec,toSpec]=[toSpec,fromSpec];}
+    if(!['output','io'].includes(fromSpec.direction)||!['input','io'].includes(toSpec.direction))continue;
+    const claimed=[to,...(fromSpec.direction==='io'?[from]:[])];if(claimed.some(port=>occupied.has(port)))continue;claimed.forEach(port=>occupied.add(port));cables.push([from,to]);
+  }
+  const observable=new Set([...portSpecs].filter(([,spec])=>['output','io'].includes(spec.direction)).map(([port])=>port)),scopeTargets=normalizeScopeTargets(Array.isArray(value.scopeTargets)?value.scopeTargets:[]).filter(port=>observable.has(port));
+  const numericIds=modules.map(module=>Number(module.id.slice(1)));return {version:6,name,updatedAt:new Date().toISOString(),scopeTarget:scopeTargets.at(-1)||'silence',scopeTargets,userCables:cables,controls:sanitizedImportedControls(value.controls),builder:{modules,nextModule:Math.max(0,...numericIds)+1}};
+}
+function templateExportFileName(name){const safe=String(name||'template').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48);return `${safe||'template'}.lunetta.json`;}
+function exportSelectedTemplate(){
+  const name=$('#templateSelect').value,template=readTemplates().find(item=>item.name===name);if(!template){announce('Seleccioná un template guardado para exportar.');return false;}
+  const payload={format:templateExportFormat,version:templateExportVersion,exportedAt:new Date().toISOString(),templates:[cloneData(template)]},blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download=templateExportFileName(name);document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),0);announce(`Template “${name}” exportado como JSON.`);return true;
+}
+async function importTemplatesFromFile(file){
+  const input=$('#importTemplateFile');try{
+    if(!file)return false;if(file.size>5*1024*1024)throw new Error('El archivo supera 5 MB');
+    const entries=importedTemplateEntries(JSON.parse(await file.text()));if(entries.length>maximumImportedTemplates)throw new Error('El archivo contiene demasiados templates');
+    const templates=readTemplates(),reserved=new Set(templates.map(template=>template.name)),imported=[];let skipped=0;
+    for(const entry of entries){try{const name=uniqueImportedTemplateName(entry?.name,reserved);if(!name){skipped++;continue;}const template=sanitizedImportedTemplate(entry,name);templates.push(template);reserved.add(name);imported.push(name);}catch{skipped++;}}
+    if(!imported.length){announce(`No se importaron templates.${skipped?' Las entradas eran inválidas, duplicaban base o no eran compatibles.':''}`);return false;}
+    writeTemplates(templates);const selected=imported[0];rememberSelectedTemplate(selected);renderTemplateOptions(selected);announce(`${imported.length} template${imported.length===1?'':'s'} importado${imported.length===1?'':'s'}: ${imported.join(', ')}.${skipped?` ${skipped} omitido${skipped===1?'':'s'}.`:''} Seleccioná CARGAR para abrirlo.`);return true;
+  }catch(error){announce(`No se pudo importar el JSON: ${error.message}.`);return false;}finally{if(input)input.value='';}
+}
 function saveCurrentTemplate(){
   const name=state.templateName,templates=readTemplates(),existing=templates.findIndex(template=>template.name===name);
   if(!name||existing<0){state.templateName=null;rememberSelectedTemplate(null);renderTemplateOptions();announce('Este patch todavía no tiene template. Usá GUARDAR COMO para crear uno.');$('#templateName').focus();return;}
@@ -562,6 +666,9 @@ function outputDependsOn(outputId,targetId,visited=new Set()){
   else if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))inputs=['clock'];
   else if(module.type==='attenuator'&&/^out[1-4]$/.test(port))inputs=[`in${port.slice(3)}`];
   else if(module.type==='buffer'&&/^out[1-4][a-d]$/.test(port))inputs=[`in${port.slice(3,4)}`];
+  else if(module.type==='buttons'&&/^out[1-4]$/.test(port)&&module.params.signalMode)inputs=[`in${port.slice(3)}`];
+  else if(module.type==='gateTrigger'&&/^out[1-4]$/.test(port))inputs=[`in${port.slice(3)}`];
+  else if(module.type==='diodeOr'&&port==='out')inputs=Array.from({length:8},(_,index)=>`in${index+1}`);
   else if(logicGateTypes.has(module.type)&&port==='out')inputs=module.type==='not'?['in']:['a','b'];
   else if(module.type==='cvMixer'&&port==='out')inputs=Array.from({length:8},(_,index)=>`in${index+1}`);
   else if(module.type==='audioMixer'&&port==='out')inputs=Array.from({length:6},(_,index)=>`in${index+1}`);
@@ -639,16 +746,20 @@ function bindKnob(el){
 }
 function bindFader(el){ if(el.dataset.faderBound)return;el.dataset.faderBound='true';let sy,sv,historySaved=false; el.style.setProperty('--value',el.dataset.value); el.addEventListener('pointerdown',e=>{sy=e.clientY;sv=+el.dataset.value;historySaved=false;el.setPointerCapture(e.pointerId)}); el.addEventListener('pointermove',e=>{if(sy==null)return;const value=sv+(sy-e.clientY)/70;if(!historySaved&&Math.abs(value-sv)>.0001){pushHistory(`ajustar ${controlName(el)}`);historySaved=true}setControl(el,value)});el.addEventListener('pointerup',()=>sy=null); }
 
+function buttonModuleForControl(button){return builder.modules.find(module=>module.id===button.dataset.buttonModule);}
+function syncButtonControlVisual(button){
+  const module=buttonModuleForControl(button),active=Boolean(module?.params.toggleMode&&module.params[`toggle${button.dataset.buttonChannel}`]);button.classList.toggle('is-pressed',active);button.setAttribute('aria-pressed',String(active));
+}
 function setMomentaryControlVisual(button,pressed){
   setMomentaryButton(button.dataset.momentaryPort,pressed);button.classList.toggle('is-pressed',pressed);button.setAttribute('aria-pressed',String(pressed));
 }
 function releaseMomentaryControls(root=document){
-  root.querySelectorAll?.('.logic-push-button').forEach(button=>{button.classList.remove('is-pressed');button.setAttribute('aria-pressed','false');});
+  root.querySelectorAll?.('.logic-push-button').forEach(button=>{const module=buttonModuleForControl(button);module?.params.toggleMode?syncButtonControlVisual(button):setMomentaryControlVisual(button,false);});
 }
 function bindMomentaryControl(button){
   if(button.dataset.momentaryBound)return;button.dataset.momentaryBound='true';
-  const press=()=>setMomentaryControlVisual(button,true),release=()=>setMomentaryControlVisual(button,false);
-  button.addEventListener('pointerdown',event=>{if(event.button!==0)return;event.preventDefault();button.focus({preventScroll:true});button.setPointerCapture(event.pointerId);press();});
+  const isToggle=()=>Boolean(buttonModuleForControl(button)?.params.toggleMode),press=()=>isToggle()?toggleButtonState(button.dataset.buttonModule,button.dataset.buttonChannel):setMomentaryControlVisual(button,true),release=()=>{if(!isToggle())setMomentaryControlVisual(button,false);};
+  button.addEventListener('pointerdown',event=>{if(event.button!==0)return;event.preventDefault();button.focus({preventScroll:true});if(!isToggle())button.setPointerCapture(event.pointerId);press();});
   button.addEventListener('pointerup',release);button.addEventListener('pointercancel',release);button.addEventListener('lostpointercapture',release);
   button.addEventListener('keydown',event=>{if(![' ','Enter'].includes(event.key)||event.repeat)return;event.preventDefault();press();});
   button.addEventListener('keyup',event=>{if(![' ','Enter'].includes(event.key))return;event.preventDefault();release();});button.addEventListener('blur',release);
@@ -694,6 +805,7 @@ $('#scopeTimeDiv').addEventListener('change',event=>{
   pushHistory('cambiar TIME/DIV del analizador');state.scopeTimeDiv=value;resetLogicAnalyzer();updateScopeWindowLabel();announce(`Analizador: ${formatScopeTime(value)} por división, ventana total ${formatScopeTime(logicAnalyzerWindow())}.`);
 });
 $('#saveTemplateBtn').addEventListener('click',saveCurrentTemplate);$('#saveAsTemplateBtn').addEventListener('click',saveTemplateAs);$('#loadTemplateBtn').addEventListener('click',()=>loadTemplate());$('#deleteTemplateBtn').addEventListener('click',deleteTemplate);
+$('#exportTemplateBtn').addEventListener('click',exportSelectedTemplate);$('#importTemplateBtn').addEventListener('click',()=>$('#importTemplateFile').click());$('#importTemplateFile').addEventListener('change',event=>importTemplatesFromFile(event.target.files?.[0]));
 $('#templateSelect').addEventListener('change',event=>{resetTemplateDeleteConfirmation();rememberSelectedTemplate(event.target.value||null);updateCurrentTemplateLabel()});
 $('#templateName').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();saveTemplateAs()}});
 
@@ -725,10 +837,13 @@ $('#workspace').addEventListener('drop',event=>{
 let builderDrag=null;
 $('#workspace').addEventListener('click',event=>{
   const pullToggle=event.target.closest('[data-toggle-button-pull]');if(pullToggle){event.stopPropagation();toggleButtonPull(pullToggle.dataset.toggleButtonPull);return;}
+  const behaviorToggle=event.target.closest('[data-toggle-button-behavior]');if(behaviorToggle){event.stopPropagation();toggleButtonBehavior(behaviorToggle.dataset.toggleButtonBehavior);return;}
+  const sourceToggle=event.target.closest('[data-toggle-button-source]');if(sourceToggle){event.stopPropagation();toggleButtonSource(sourceToggle.dataset.toggleButtonSource);return;}
   const rangeToggle=event.target.closest('[data-toggle-osc-range]');if(rangeToggle){event.stopPropagation();toggleOscillatorRange(rangeToggle.dataset.toggleOscRange);return;}
   const panelToggle=event.target.closest('[data-toggle-osc-panel]');if(panelToggle){event.stopPropagation();toggleOscillatorPanel(panelToggle.dataset.toggleOscPanel);return;}
   const removeModuleButton=event.target.closest('[data-remove-module]');if(removeModuleButton){event.stopPropagation();removeModule(removeModuleButton.dataset.removeModule);return;}
 });
+$('#workspace').addEventListener('change',event=>{const selector=event.target.closest('[data-led-color-module]');if(selector)updateLedMonitorColor(selector.dataset.ledColorModule,selector.value);});
 $('#workspace').addEventListener('pointerdown',event=>{
   const header=event.target.closest('.builder-module>.module-tag');if(!header||event.target.closest('button'))return;
   const element=header.closest('.builder-module'),module=builder.modules.find(item=>item.id===element.dataset.moduleId);if(!module)return;
@@ -853,10 +968,11 @@ function audioPresentationSimulationTime(now){
 }
 function applyVisualOutputFrame(frame){
   $$('.jack.output,.jack.io').forEach(jack=>{const value=frame.values[jack.dataset.port];jack.classList.toggle('signal-z',isHighImpedance(value));jack.classList.toggle('signal-x',isUnknownSignal(value));jack.classList.toggle('signal-high',!isHighImpedance(value)&&!isUnknownSignal(value)&&logicLevel(value));});
+  $$('[data-led-port]').forEach(led=>{const value=frame.values[led.dataset.ledPort];led.classList.toggle('signal-z',isHighImpedance(value));led.classList.toggle('signal-x',isUnknownSignal(value));led.classList.toggle('signal-high',!isHighImpedance(value)&&!isUnknownSignal(value)&&logicLevel(value));});
 }
 function updateVisualOutputs(now){
   const values={};
-  withSignalContext('visual',()=>{$$('.jack.output,.jack.io').forEach(jack=>{values[jack.dataset.port]=signal(jack.dataset.port,now);});});
+  withSignalContext('visual',()=>{$$('.jack.output,.jack.io,[data-led-port]').forEach(element=>{const port=element.dataset.port||element.dataset.ledPort;values[port]=signal(port,now);});});
   const current={time:now,values};
   if(!state.audio){visualOutputFrames.length=0;applyVisualOutputFrame(current);return;}
   visualOutputFrames.push(current);while(visualOutputFrames.length>180)visualOutputFrames.shift();

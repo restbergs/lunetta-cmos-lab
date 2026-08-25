@@ -40,7 +40,16 @@ function portDefinitions(module){
   const ports={};
   const add=(names,spec)=>names.forEach(name=>ports[name]={...spec});
   if(module.type==='logic')add(['high','low'],output());
-  else if(module.type==='buttons')add(Array.from({length:4},(_,i)=>`out${i+1}`),output());
+  else if(module.type==='buttons'){
+    add(Array.from({length:4},(_,i)=>`in${i+1}`),input(null,'continuous'));
+    add(Array.from({length:4},(_,i)=>`out${i+1}`),output('continuous'));
+  }
+  else if(module.type==='gateTrigger'){
+    add(Array.from({length:4},(_,i)=>`in${i+1}`),input(0));
+    add(Array.from({length:4},(_,i)=>`out${i+1}`),output());
+  }
+  else if(module.type==='leds')add(Array.from({length:8},(_,i)=>`in${i+1}`),input(0));
+  else if(module.type==='diodeOr'){add(Array.from({length:8},(_,i)=>`in${i+1}`),input(0));add(['out'],output());}
   else if(module.type==='attenuator'){
     add(Array.from({length:4},(_,i)=>`in${i+1}`),input(0,'continuous'));
     add(Array.from({length:4},(_,i)=>`out${i+1}`),output('continuous'));
@@ -99,7 +108,7 @@ class SignalEngine{
     this.maxFeedbackIterations=maxFeedbackIterations;
     this.modules=[];this.cables=[];this.moduleById=new Map();this.ports=new Map();this.networks=new Map();this.portToNetwork=new Map();this.connectedPorts=new Map();this.bridges=[];this.topologySignature='';this.topologyVersion=0;
     this.context='visual';this.lastDiagnostics=new Map();this.feedbackGuesses=new Map();this.sampleCache=new Map();
-    this.runtime={oscillators:new Map(),counter4040:new Map(),counter4017:new Map(),momentaryButtons:new Set(),eventQueues:new Map()};
+    this.runtime={oscillators:new Map(),counter4040:new Map(),counter4017:new Map(),gateToTrigger:new Map(),momentaryButtons:new Set(),eventQueues:new Map()};
   }
 
   setPatch(modules=[],cables=[]){
@@ -167,20 +176,20 @@ class SignalEngine{
   _runtimeKey(id){return `${this.context}:${id}`;}
   _resetMap(map,context=null){if(context===null){map.clear();return;}for(const key of map.keys())if(key.startsWith(`${context}:`))map.delete(key);}
   resetRuntime(context=null){
-    this._resetMap(this.runtime.oscillators,context);this._resetMap(this.runtime.counter4040,context);this._resetMap(this.runtime.counter4017,context);
+    this._resetMap(this.runtime.oscillators,context);this._resetMap(this.runtime.counter4040,context);this._resetMap(this.runtime.counter4017,context);this._resetMap(this.runtime.gateToTrigger,context);
     if(context===null){this.feedbackGuesses.clear();this.lastDiagnostics.clear();}else{this.feedbackGuesses.delete(context);this.lastDiagnostics.delete(context);}this.invalidateSamples(context);
     if(context===null){for(const queue of this.runtime.eventQueues.values())queue.clear();this.runtime.eventQueues.clear();}
     else{this.runtime.eventQueues.get(context)?.clear();this.runtime.eventQueues.delete(context);}
   }
   syncRuntime(sourceContext,targetContext){
-    for(const map of [this.runtime.oscillators,this.runtime.counter4040,this.runtime.counter4017]){
+    for(const map of [this.runtime.oscillators,this.runtime.counter4040,this.runtime.counter4017,this.runtime.gateToTrigger]){
       this._resetMap(map,targetContext);
       for(const [key,value] of map.entries())if(key.startsWith(`${sourceContext}:`)&&!value.updating)map.set(`${targetContext}:${key.slice(sourceContext.length+1)}`,{...value,updating:false});
     }
     const guesses=this.feedbackGuesses.get(sourceContext);if(guesses)this.feedbackGuesses.set(targetContext,new Map(guesses));
     this.runtime.eventQueues.delete(targetContext);this.invalidateSamples(targetContext);
   }
-  runtimeSnapshot(){return {oscillators:this.runtime.oscillators.size,counter4040:this.runtime.counter4040.size,counter4017:this.runtime.counter4017.size,eventQueues:this.runtime.eventQueues.size};}
+  runtimeSnapshot(){return {oscillators:this.runtime.oscillators.size,counter4040:this.runtime.counter4040.size,counter4017:this.runtime.counter4017.size,gateToTrigger:this.runtime.gateToTrigger.size,eventQueues:this.runtime.eventQueues.size};}
   setMomentaryButton(port,pressed){pressed?this.runtime.momentaryButtons.add(port):this.runtime.momentaryButtons.delete(port);this.sampleCache.clear();}
   clearMomentaryButtons(moduleId=null){
     if(!moduleId){this.runtime.momentaryButtons.clear();this.sampleCache.clear();return;}
@@ -293,12 +302,21 @@ class SignalEngine{
   _logicNot(value){return value===0?1:value===1?0:SIGNAL_X;}
   _logicAnd(a,b){if(a===0||b===0)return 0;if(a===1&&b===1)return 1;return SIGNAL_X;}
   _logicOr(a,b){if(a===1||b===1)return 1;if(a===0&&b===0)return 0;return SIGNAL_X;}
+  _buttonActive(module,port){const channel=port.slice(3);return module.params.toggleMode?Boolean(module.params[`toggle${channel}`]):this.runtime.momentaryButtons.has(`${module.id}.${port}`);}
 
   _localDrive(info,t,session){
     if(!info||info.direction!=='output')return SIGNAL_Z;
     const {module,name:port}=info;
     if(module.type==='logic')return port==='high'?1:0;
-    if(module.type==='buttons'&&/^out[1-4]$/.test(port)){const defaultValue=module.params.pullUp?1:0;return this.runtime.momentaryButtons.has(`${module.id}.${port}`)?1-defaultValue:defaultValue;}
+    if(module.type==='buttons'&&/^out[1-4]$/.test(port)){
+      const defaultValue=module.params.pullUp?1:0,channel=port.slice(3),active=this._buttonActive(module,port);
+      if(!active)return defaultValue;
+      if(!module.params.signalMode)return 1-defaultValue;
+      const inputValue=this._rawInput(module,`in${channel}`,t,session);
+      return isHighImpedance(inputValue)?defaultValue:inputValue;
+    }
+    if(module.type==='gateTrigger'&&/^out[1-4]$/.test(port))return this._gateToTriggerSignal(module,port.slice(3),t);
+    if(module.type==='diodeOr'&&port==='out'){let value=0;for(let channel=1;channel<=8;channel++)value=this._logicOr(value,this._logicInput(module,`in${channel}`,t,session));return value;}
     if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3),value=this._input(module,`in${channel}`,t,session,0);return isUnknown(value)?SIGNAL_X:signalNumber(value)*module.params[`gain${channel}`];}
     if(module.type==='buffer'&&bufferOutputPattern.test(port)){const channel=port.match(bufferOutputPattern)[1];return this._rawInput(module,`in${channel}`,t,session);}
     if(logicGateTypes.has(module.type)&&port==='out'){
@@ -355,6 +373,23 @@ class SignalEngine{
     else{if(runtime.frequency!==safeFrequency||runtime.running!==running){if(runtime.running)runtime.phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*runtime.frequency);runtime.anchorTime=t;runtime.frequency=safeFrequency;runtime.running=running;}runtime.lastTime=t;}
     if(!running)return offValue;const phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*safeFrequency);return safeFrequency>0&&phase<duty?1:0;
   }
+  _gateToTriggerSignal(module,channel,t){
+    const key=this._runtimeKey(`${module.id}.out${channel}`),inputPort=`${module.id}.in${channel}`,signature=this._networkSignature(module.id,[`in${channel}`]),pulseWidth=Math.max(.001,Math.min(.25,(Number(module.params[`pulse${channel}`])||20)/1000));
+    let runtime=this.runtime.gateToTrigger.get(key);
+    if(!runtime||t<runtime.time)runtime={lastClock:0,time:0,signature,initialized:false,unknown:false,triggerUntil:-Infinity};
+    if(runtime.signature!==signature)runtime={lastClock:0,time:t,signature,initialized:false,unknown:false,triggerUntil:-Infinity};
+    this.runtime.gateToTrigger.set(key,runtime);
+    const sample=sampleTime=>{
+      const input=this._sampleLogicInput(module.id,`in${channel}`,sampleTime);
+      if(input===SIGNAL_X){runtime.unknown=true;runtime.lastClock=SIGNAL_X;runtime.time=sampleTime;runtime.initialized=true;return;}
+      const rising=(!runtime.initialized||runtime.lastClock!==1)&&input===1;
+      if(rising)runtime.triggerUntil=sampleTime+pulseWidth;
+      runtime.unknown=false;runtime.lastClock=input;runtime.time=sampleTime;runtime.initialized=true;
+    };
+    if(!runtime.initialized)sample(runtime.time);
+    if(t>runtime.time)this._advanceEdgeRuntime(runtime,t,inputPort,sample);
+    return runtime.unknown?SIGNAL_X:t<runtime.triggerUntil?1:0;
+  }
   _samplePort(id,t){return this._solvePort(id,t,false);}
   _sampleLogicInput(moduleId,port,t){return logicState(this._samplePort(`${moduleId}.${port}`,t));}
   _networkSignature(moduleId,ports){return ports.map(port=>this.networkFor(`${moduleId}.${port}`)?.ports.join('&')||'OPEN').join('|');}
@@ -410,6 +445,9 @@ class SignalEngine{
     if(module.type==='4040'&&divider4040PortPattern.test(port))return this._frequency(`${module.id}.clock`,visited,potential)/Math.pow(2,+port.slice(1));
     if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))return this._frequency(`${module.id}.clock`,visited,potential)/10;
     if(module.type==='4093'&&/^osc[A-D]$/.test(port)||module.type==='40106'&&/^osc[1-6]$/.test(port))return module.params[port];
+    if(module.type==='buttons'&&/^out[1-4]$/.test(port)&&module.params.signalMode&&this._buttonActive(module,port))return this._frequency(`${module.id}.in${port.slice(3)}`,visited,potential);
+    if(module.type==='gateTrigger'&&/^out[1-4]$/.test(port))return this._frequency(`${module.id}.in${port.slice(3)}`,visited,potential);
+    if(module.type==='diodeOr'&&port==='out')return Math.min(1800,Array.from({length:8},(_,index)=>this._frequency(`${module.id}.in${index+1}`,new Set(visited),potential)).reduce((sum,value)=>sum+value,0));
     if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3);return module.params[`gain${channel}`]>0?this._frequency(`${module.id}.in${channel}`,visited,potential):0;}
     if(module.type==='buffer'&&bufferOutputPattern.test(port))return this._frequency(`${module.id}.in${port.match(bufferOutputPattern)[1]}`,visited,potential);
     if(logicGateTypes.has(module.type)&&port==='out'){const inputs=module.type==='not'?['in']:['a','b'];return Math.min(1800,inputs.reduce((sum,inputName)=>sum+this._frequency(`${module.id}.${inputName}`,new Set(visited),potential),0));}
