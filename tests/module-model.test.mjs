@@ -6,13 +6,15 @@ import vm from 'node:vm';
 const appUrl=new URL('../app.js',import.meta.url);
 const appSource=fs.readFileSync(appUrl,'utf8');
 const engineSource=fs.readFileSync(new URL('../signal-engine.js',import.meta.url),'utf8');
+const audioRendererSource=fs.readFileSync(new URL('../audio-renderer.js',import.meta.url),'utf8');
+const audioWorkletSource=fs.readFileSync(new URL('../lunetta-audio-worklet.js',import.meta.url),'utf8');
 const stylesSource=fs.readFileSync(new URL('../styles.css',import.meta.url),'utf8');
 const indexSource=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 
-function createModel(modules){
+function createModel(modules,engineOptions={}){
   const connections=[];
   const context={};vm.createContext(context);vm.runInContext(engineSource,context);
-  const modelModules=structuredClone(modules),engine=new context.LunettaSignalEngine.SignalEngine();
+  const modelModules=structuredClone(modules),engine=new context.LunettaSignalEngine.SignalEngine(engineOptions);
   const sync=()=>engine.setPatch(modelModules,connections);sync();
   const connect=(from,to)=>{
     const previous=connections.findIndex(cable=>cable[1]===to);
@@ -32,6 +34,18 @@ function createModel(modules){
     EventQueue:context.LunettaSignalEngine.EventQueue,connect,connectNet,disconnect,modules:modelModules,connections,engine
   };
 }
+
+function createAudioRenderer(modules,cables=[]){
+  const context={};vm.createContext(context);vm.runInContext(engineSource,context);vm.runInContext(audioRendererSource,context);
+  const renderer=new context.LunettaAudioRenderer.AudioRenderer();renderer.setPatch(structuredClone(modules),structuredClone(cables));return renderer;
+}
+
+function assertEquivalentSignal(actual,expected,message){
+  if(typeof actual==='number'&&typeof expected==='number')assert.ok(Math.abs(actual-expected)<1e-9,`${message}: ${actual} !== ${expected}`);
+  else assert.equal(actual,expected,message);
+}
+
+function connectAll(model,cables){for(const cable of cables)model.connectNet(...cable);return model;}
 
 function createKnobMath(){
   const start=appSource.indexOf('function knobDragDelta');
@@ -542,6 +556,90 @@ test('CD4017 conserva el mismo paso en los contextos visual y de audio',()=>{
   }
 });
 
+test('El runtime lógico puede serializarse y restaurarse en el contexto de audio',()=>{
+  const modules=[{id:'clock',type:'clock',params:{freq:10,shape:.5}},{id:'counter',type:'4017',params:{}}],connections=[['clock.out','counter.clock']],source=createModel(modules);
+  source.connect(...connections[0]);
+  source.withSignalContext('visual',()=>{for(const time of [0,.05,.1,.2,.35,.55])source.signal('counter.q4',time);});
+  const snapshot=source.engine.exportRuntime('visual');assert.doesNotThrow(()=>JSON.stringify(snapshot));
+
+  const restored=createModel(modules);restored.connect(...connections[0]);restored.engine.importRuntime(snapshot,'audio');
+  for(const time of [.55,.6,.7]){
+    const expected=source.withSignalContext('visual',()=>Array.from({length:10},(_,step)=>source.signal(`counter.q${step}`,time)));
+    const actual=restored.withSignalContext('audio',()=>Array.from({length:10},(_,step)=>restored.signal(`counter.q${step}`,time)));
+    assert.deepEqual(actual,expected,`El paso restaurado debe coincidir en t=${time}`);
+  }
+});
+
+test('El audio conserva señales lógicas lentas hasta su próximo evento',()=>{
+  const modules=[
+    {id:'clock',type:'clock',params:{freq:2.660684127807618,shape:.5}},
+    {id:'counter',type:'4017',params:{}},
+    {id:'buttonsA',type:'buttons',params:{pullUp:false,toggleMode:true,signalMode:true,toggle1:true,toggle2:false,toggle3:true,toggle4:false}},
+    {id:'buttonsB',type:'buttons',params:{pullUp:false,toggleMode:true,signalMode:true,toggle1:false,toggle2:true,toggle3:true,toggle4:false}},
+    {id:'diode',type:'diodeOr',params:{}},{id:'gate',type:'and',params:{}},
+    {id:'osc',type:'4093',params:{oscA:600.666666666667,oscB:47,oscC:173,oscD:61}},
+    {id:'audio',type:'audioMixer',params:{gain1:.8,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ];
+  const model=createModel(modules),cables=[
+    ['clock.out','counter.clock'],['clock.out','gate.a'],['counter.q8','counter.reset'],
+    ...Array.from({length:4},(_,index)=>[`counter.q${index}`,`buttonsA.in${index+1}`]),
+    ...Array.from({length:4},(_,index)=>[`counter.q${index+4}`,`buttonsB.in${index+1}`]),
+    ...Array.from({length:4},(_,index)=>[`buttonsA.out${index+1}`,`diode.in${index+1}`]),
+    ...Array.from({length:4},(_,index)=>[`buttonsB.out${index+1}`,`diode.in${index+5}`]),
+    ['diode.out','gate.b'],['gate.out','osc.gateA'],['osc.oscA','audio.in1']
+  ];
+  for(const cable of cables)model.connect(...cable);
+
+  const gateTransitions=[];let previous=null;
+  model.withSignalContext('audio',()=>{
+    for(let index=0;index<48000;index++){
+      const time=index/48000;model.signal('audio.out',time);const gate=model.signal('gate.out',time);
+      if(gate!==previous){gateTransitions.push([time,gate]);previous=gate;}
+    }
+  });
+  const counters=model.engine.performanceSnapshot();
+  const expectedTransitions=[[0,1],[.187921593,0],[.751686372,1],[.939607965,0]];assert.equal(gateTransitions.length,expectedTransitions.length);
+  gateTransitions.forEach(([time,value],index)=>{assert.equal(value,expectedTransitions[index][1]);assert.ok(Math.abs(time-expectedTransitions[index][0])<=1/48000,`El flanco ${index} debe conservar precisión de una muestra`);});
+  assert.ok(counters.signalSolves<2000,`La red lenta no debe resolverse por muestra: ${counters.signalSolves} solves`);
+  assert.ok(counters.eventCacheHits>90000,'La mayor parte de las muestras debe reutilizar valores válidos hasta el siguiente evento');
+});
+
+test('El cache por eventos coincide muestra a muestra con evaluación fresca bajo gate, trigger y CV rápido',()=>{
+  const modules=[
+    {id:'gateClock',type:'clock',params:{freq:37,shape:.5}},
+    {id:'modulator',type:'40106',params:{osc1:113,osc2:53,osc3:89,osc4:137,osc5:211,osc6:347}},
+    {id:'attenuator',type:'attenuator',params:{gain1:.5,gain2:1,gain3:1,gain4:1}},
+    {id:'trigger',type:'gateTrigger',params:{pulse1:7,pulse2:20,pulse3:20,pulse4:20}},
+    {id:'voice',type:'4093',params:{oscA:701,oscB:47,oscC:173,oscD:61}},
+    {id:'audio',type:'audioMixer',params:{gain1:.8,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ],cables=[
+    ['gateClock.out','trigger.in1'],['trigger.out1','voice.gateA'],['modulator.osc1','attenuator.in1'],['attenuator.out1','voice.cvA'],['voice.oscA','audio.in1']
+  ];
+  const cached=connectAll(createModel(modules,{eventCaching:true}),cables),fresh=connectAll(createModel(modules,{eventCaching:false}),cables),ports=['audio.out','trigger.out1','voice.oscA'];
+  cached.withSignalContext('audio',()=>fresh.withSignalContext('audio',()=>{
+    for(let index=0;index<3840;index++){
+      const time=index/48000;for(const port of ports)assertEquivalentSignal(cached.signal(port,time),fresh.signal(port,time),`${port} en muestra ${index}`);
+    }
+  }));
+  const cachedStats=cached.engine.performanceSnapshot(),freshStats=fresh.engine.performanceSnapshot();
+  assert.ok(cachedStats.signalSolves<freshStats.signalSolves/5,`El cache debe reducir solves: ${cachedStats.signalSolves} vs ${freshStats.signalSolves}`);
+});
+
+test('El cache conserva la semántica de redes bidireccionales con selectores y enables variables',()=>{
+  const modules=[
+    {id:'data',type:'clock',params:{freq:91,shape:.4}},{id:'select',type:'clock',params:{freq:13,shape:.5}},{id:'enable',type:'clock',params:{freq:7,shape:.5}},
+    {id:'logic',type:'logic',params:{}},{id:'mux',type:'4051',params:{}},{id:'switches',type:'4066',params:{}}
+  ],cables=[
+    ['data.out','mux.ch0'],['logic.high','mux.ch1'],['select.out','mux.selectA'],['mux.common','switches.a1'],['enable.out','switches.enable1']
+  ];
+  const cached=connectAll(createModel(modules,{eventCaching:true}),cables),fresh=connectAll(createModel(modules,{eventCaching:false}),cables),ports=['mux.common','switches.a1','switches.b1'];
+  cached.withSignalContext('audio',()=>fresh.withSignalContext('audio',()=>{
+    for(let index=0;index<1200;index++){
+      const time=index/6000;for(const port of ports)assertEquivalentSignal(cached.signal(port,time),fresh.signal(port,time),`${port} bidireccional en muestra ${index}`);
+    }
+  }));
+});
+
 test('Un paso del CD4017 puede gatear un 4093 sin congelar un clock encadenado',()=>{
   const fastClock={...clock,params:{freq:120,shape:.5}};
   const divider={id:'divider',type:'4040',params:{}};
@@ -668,6 +766,28 @@ test('Mixer CV suma ocho entradas atenuadas y el mixer de audio mezcla en bipola
   assert.ok(model.signal('audio.out',0)>.8);
   model.connect('logic.low','audio.in2');
   assert.equal(model.signal('audio.out',.01),0);
+});
+
+test('AudioRenderer genera bloques fuera del DOM y respeta pausa y parámetros',()=>{
+  const modules=[
+    {id:'clock',type:'clock',params:{freq:100,shape:.5}},
+    {id:'audio',type:'audioMixer',params:{gain1:1,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ],renderer=createAudioRenderer(modules,[['clock.out','audio.in1']]),output=new Float32Array(480);
+  renderer.renderBlock(output,0,48000);assert.ok(output.some(value=>value>0));assert.ok(output.some(value=>value<0));
+  const positiveSamples=output.filter(value=>value>0).length;assert.ok(Math.abs(positiveSamples-240)<=1,'El duty 50 % debe ocupar media ventana');
+  renderer.renderBlock(output,.01,48000,{paused:true});assert.ok(output.every(value=>value===0),'La pausa debe escribir silencio explícito');
+  assert.equal(renderer.updateModuleParams('clock',{freq:200}),true);renderer.renderBlock(output,.02,48000);assert.ok(output.some(value=>value>0)&&output.some(value=>value<0));
+  const replacement=structuredClone(renderer.modules);replacement.push({id:'clock2',type:'clock',params:{freq:250,shape:.5}});renderer.setPatch(replacement,[['clock2.out','audio.in1']]);
+  renderer.renderBlock(output,.03,48000);assert.ok(output.some(value=>value>0)&&output.some(value=>value<0),'Un cambio de topología en reproducción debe reemplazar la fuente del mixer');
+});
+
+test('AudioWorklet mantiene un adaptador pequeño y ScriptProcessor queda sólo como fallback',()=>{
+  assert.match(audioWorkletSource,/registerProcessor\('lunetta-audio',LunettaAudioProcessor\)/);
+  assert.ok(audioWorkletSource.includes("import './signal-engine.js'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js'"));
+  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=1')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
+  assert.ok(appSource.includes('createLegacyAudioProcessor()'),'La transición debe conservar fallback para orígenes sin AudioWorklet');
+  assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime:visualRuntimeAt(time)'),'El Worklet debe iniciar con el runtime visual sincronizado');
+  for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),`Falta manejar ${message} en el Worklet`);
 });
 
 test('Clock, 4093 y 40106 alternan de forma reversible entre AUDIO y LFO',()=>{

@@ -46,7 +46,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Estados de señal LOW, HIGH y alta impedancia `Z`, además de valores continuos para CV/audio.
 - Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040 y CD4017 accionados por flancos.
 - Analizador lógico redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
-- Audio WebAudio generado desde las señales digitales.
+- Audio Web Audio generado desde las señales digitales mediante `AudioWorklet`, con fallback de compatibilidad para navegadores antiguos.
 
 ## Modelo educativo del CD4040
 
@@ -81,6 +81,10 @@ Al hacer clic en una salida se la selecciona para patchear y también se la agre
 El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables son aristas de red sin dirección y se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, eventos y caches permanecen en un runtime independiente.
 
 La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X`. Los eventos se ordenan por tiempo y prioridad, y el feedback combinacional se itera hasta converger: los lazos estables conservan su resultado y los inestables muestran `X` en vez de transformarse silenciosamente en LOW.
+
+Además del cache por muestra, cada salida conserva su valor hasta el próximo cambio posible. Clocks y osciladores calculan analíticamente su siguiente flanco; contadores, gates y redes combinacionales se invalidan desde esas dependencias. Así una cadena lógica lenta no vuelve a resolverse 48.000 veces por segundo sólo porque alimenta una salida de audio. Los caminos con feedback no demostrablemente estable desactivan esta reutilización.
+
+`audio-renderer.js` genera bloques sin depender del DOM. `lunetta-audio-worklet.js` ejecuta ese renderer fuera del hilo principal y recibe snapshots de patch, parámetros, pulsadores y transporte. Al iniciar, pausar, continuar o reiniciar, el runtime visual se serializa transitoriamente para que audio, LEDs y secuenciadores conserven el mismo paso. Ese runtime nunca forma parte de los templates.
 
 La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. CD4051 y CD4066 ya usan esta infraestructura; la misma base queda disponible para matrices y Rungler.
 
@@ -118,19 +122,22 @@ El monitor LED presenta ocho entradas lógicas con pull-down virtual. Cada HIGH 
 - `REINICIAR LAB` además elimina módulos y cables, deja el canvas libre vacío y sincroniza la simulación en fase cero.
 
 ## Ejecutar
-Abrir `index.html` directamente en un navegador moderno o servir la carpeta con un servidor HTTP local.
+Servir la carpeta con un servidor HTTP local. `AudioWorklet` requiere un origen seguro; `localhost` y `127.0.0.1` son válidos para desarrollo.
 
 Ejemplo:
 ```bash
 python3 -m http.server 8080
 ```
-Luego abrir http://localhost:8080
+Luego abrir http://localhost:8080. El servidor puede escuchar en `0.0.0.0`, pero la página debe abrirse mediante `localhost` o `127.0.0.1`; visitar `http://0.0.0.0` hace que el navegador use el fallback ScriptProcessor por no considerar seguro ese origen.
 
 ## Verificación
 
 El modelo tiene pruebas automáticas para redes bidireccionales, `Z/X`, pulls, múltiples drivers, feedback, eventos y todos los módulos actuales:
 
 ```bash
+node --check signal-engine.js
+node --check audio-renderer.js
+node --check app.js
 node --test tests/module-model.test.mjs
 ```
 

@@ -13,6 +13,8 @@ No es SPICE. No modela voltajes reales, tolerancias, propagación, consumo, umbr
 - `index.html`: estructura de la aplicación y controles principales.
 - `styles.css`: aspecto del laboratorio, módulos, jacks y cables.
 - `signal-engine.js`: motor independiente, definiciones de puertos, redes, resolución, eventos y runtimes.
+- `audio-renderer.js`: renderer de bloques independiente del DOM y de Web Audio.
+- `lunetta-audio-worklet.js`: adaptador que ejecuta `AudioRenderer` en `AudioWorkletGlobalScope`.
 - `app.js`: estado de interfaz, render del builder, patching, audio, transporte y templates.
 - `tests/module-model.test.mjs`: pruebas del motor, redes y modelos de todos los módulos.
 - `README.md`: guía breve para usuarios y ejecución local.
@@ -32,7 +34,7 @@ No hay módulos base escondidos: todo lo interactivo visible al iniciar pertenec
 `state` conserva solamente estado global:
 
 - `masterLevel`;
-- audio activo y objetos Web Audio;
+- audio activo, backend `worklet`/`legacy` y objetos Web Audio;
 - pausa y tiempo congelado de simulación;
 - selección de jack o cable;
 - `userCables`;
@@ -91,6 +93,10 @@ Los cables continúan serializados como pares en `state.userCables`, pero ambos 
 `SignalEngine.connectionsFor()` consulta vecinos directos desde cualquiera de los extremos. `frequency()` recorre drivers de la red activa para metadatos, mientras `transitionFrequency()` atraviesa también puentes potencialmente cerrables. Los contadores usan esta segunda cota al interpolar el clock: aunque un 4066 esté abierto al final del intervalo, el motor sigue muestreando con resolución suficiente para detectar los flancos que cruzaron mientras estuvo cerrado.
 
 El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4017, estados monoestables de Gate to Trigger, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y el CD4017 con ascendentes.
+
+`eventValueCache` agrega intervalos `[from, until)` por contexto. `_nextPortChange()` recorre dependencias y calcula el próximo instante que puede invalidar una salida: flanco analítico de clock/oscilador, cambio de una entrada, vencimiento monoestable o control de un puente bilateral. Durante ese intervalo `signal()` y `_localDrive()` reutilizan el valor. Si el recorrido encuentra un lazo combinacional que no atraviesa una frontera stateful, devuelve el instante actual y desactiva esta optimización para conservar la resolución iterativa de feedback.
+
+`performanceSnapshot()` expone contadores de solves, evaluaciones locales y hits para regresiones. `exportRuntime(context)` / `importRuntime(snapshot, context)` convierten temporalmente Maps y Sets stateful en datos clonables; sirven para transferir sincronía al Worklet, pero nunca se guardan dentro de templates.
 
 ### Fixed Logic
 
@@ -273,9 +279,9 @@ La base arquitectónica ya está implementada:
 4. `EventQueue` ordena eventos por tiempo, prioridad e inserción. Reset tiene prioridad sobre flancos de clock simultáneos.
 5. Los lazos combinacionales se iteran hasta converger. Un lazo estable informa `stable-feedback`; uno sin solución estable entrega `X` e informa `unstable`.
 6. El runtime no se serializa con módulos/templates y se sincroniza por contextos `visual`, `audio` y `analyzer`.
-7. Hay cache por contexto/instante/puerto y la inferencia de frecuencia queda como metadato auxiliar para muestrear flancos, no como valor lógico.
+7. Hay cache exacto por contexto/instante/puerto y cache por intervalos válidos hasta el próximo evento. La inferencia de frecuencia continúa siendo metadato auxiliar para muestrear flancos, no un valor lógico.
 
-La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. CD4051 y CD4066 están construidos sobre estos puentes de red y pueden conmutar clocks sin perder flancos. La siguiente capa puede construir matrices y Rungler sobre la misma infraestructura. `AudioWorklet` sigue siendo una optimización posterior y no un bloqueo semántico.
+La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. CD4051 y CD4066 están construidos sobre estos puentes de red y pueden conmutar clocks sin perder flancos. La siguiente capa puede construir matrices y Rungler sobre la misma infraestructura.
 
 ## Transporte global
 
@@ -283,7 +289,7 @@ La fuente de tiempo canónica es `simulationTime()`.
 
 ### Pausar
 
-`pauseSimulation()` guarda el instante actual y congela el reloj lógico. Clocks, osciladores, contadores, LEDs y analizador permanecen en ese punto. Si Web Audio está activo, el callback escribe ceros para evitar sostener un nivel DC durante la pausa.
+`pauseSimulation()` guarda el instante actual y congela el reloj lógico. Clocks, osciladores, contadores, LEDs y analizador permanecen en ese punto. Si Web Audio está activo, el renderer escribe ceros para evitar sostener un nivel DC durante la pausa.
 
 ### Continuar
 
@@ -308,6 +314,12 @@ Esto permite pausar, reiniciar y después continuar todos los módulos desde una
 ## Audio y presentación visual
 
 Web Audio genera bloques desde el mismo tiempo lógico mediante `audioTimeOffset`. El audio toma por defecto la salida del primer Audio Mixer existente; sin mixer genera silencio.
+
+El backend principal carga `lunetta-audio-worklet.js` con `audioWorklet.addModule()`. El Worklet posee su propio `AudioRenderer` y su propia instancia del motor; el hilo principal le envía patch completo cuando cambia la topología y parámetros compactos durante la interacción. Botones momentáneos y transporte usan mensajes separados. `GainNode` aplica volumen general y un suavizado corto fuera del renderer.
+
+Al iniciar o realinear audio, `visualRuntimeAt()` avanza la salida de audio visual al tiempo canónico, exporta su runtime y lo envía junto con el offset. Pausa, continuación y reset vuelven a sincronizarlo. Si el navegador/origen no ofrece AudioWorklet o `addModule()` falla, `createLegacyAudioProcessor()` conserva `ScriptProcessorNode` como fallback; ambos backends usan el mismo cache por eventos y la misma línea temporal.
+
+Para desarrollo, abrir mediante `http://localhost` o `http://127.0.0.1`; el bind del servidor puede seguir siendo `0.0.0.0`. Si se visita literalmente `http://0.0.0.0`, el navegador no expone AudioWorklet y la aplicación anuncia/usa el fallback. Un despliegue remoto necesita HTTPS.
 
 Cuando hay audio activo, los indicadores visuales usan una cola corta y `getOutputTimestamp()` o la latencia informada por el navegador para representar el instante que realmente se está oyendo. Esto evita que el gate visible del 4093 aparezca varios pasos separado del LED del 4017.
 
@@ -393,6 +405,7 @@ Ejecutar:
 
 ```bash
 node --check signal-engine.js
+node --check audio-renderer.js
 node --check app.js
 node --test tests/module-model.test.mjs
 ```
@@ -414,6 +427,9 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - feedback estable e inestable;
 - prioridad de eventos y propagación ordenada;
 - separación entre runtime y patch serializable;
+- exportación/importación clonable de runtime entre los contextos visual y audio;
+- cache de señales lentas hasta su siguiente evento, con una regresión de 48.000 muestras para `4017 → botones → DIODE OR → AND → gate 4093`;
+- comparación diferencial muestra a muestra entre cache habilitado/deshabilitado para gate, Gate to Trigger, CV rápido, CD4051 y CD4066 con controles variables;
 - divisiones, Reset HIGH, pull-down virtual y conteo por flanco descendente del CD4040;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
 - regresión `Clock → 4040 → 4017 Q → gate 4093`, independiente del orden visual;
@@ -425,6 +441,8 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - continuidad de fase al cambiar la frecuencia de un oscilador;
 - suma del CV Mixer;
 - mezcla bipolar del Audio Mixer;
+- renderizado de bloques de audio independiente del DOM, pausa explícita y actualización de parámetros;
+- carga de AudioWorklet, mensajes de sincronización y fallback ScriptProcessor;
 - selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
 - canvas global sin pertenencia de módulos a protoboards y normalización del layout anterior;
@@ -458,7 +476,8 @@ Después de cambios en UI:
 19. Agregar Gate to Trigger; conectar un gate largo a `GATE 1`, observar `TRIG 1` en un LED y confirmar que WIDTH acorte o alargue el pulso sin sostenerlo durante todo el gate.
 20. Agregar 8 LEDS; conectar LOW, HIGH y un clock a entradas distintas, cambiar los cuatro colores y verificar que no exponga outputs.
 21. Agregar DIODE OR; reunir varias salidas Q del 4017, confirmar que cualquiera active OR OUT y observar esa combinación en un LED.
-22. Revisar errores de consola.
+22. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
+23. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 
@@ -466,6 +485,8 @@ Después de cambios en UI:
 - No crear una segunda implementación para “módulos base”.
 - No añadir más de un cable efectivo o visible por entrada o jack I/O; permitir fan-out únicamente desde salidas.
 - No calcular módulos visuales con un reloj distinto del audio.
+- No volver a evaluar una red lenta por cada muestra de audio si `_nextPortChange()` puede demostrar hasta cuándo conserva su valor; ante ciclos dudosos, priorizar corrección y desactivar el intervalo.
+- Mantener `AudioRenderer` libre de DOM y el Worklet como adaptador fino; cualquier backend de compatibilidad debe usar el mismo motor.
 - Mantener los rangos AUDIO 1–1800 Hz y LFO 0,01–10 Hz en Variable Clock, CD4093 y CD40106.
 - Mantener defaults deterministas para entradas desconectadas.
 - Actualizar estas notas y las pruebas cuando cambie la lógica de un módulo.
