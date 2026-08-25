@@ -4,6 +4,7 @@
 const SIGNAL_Z='Z';
 const SIGNAL_X='X';
 const divider4040PortPattern=/^q(?:10|[1-9])$/;
+const bufferOutputPattern=/^out([1-4])([a-d])$/;
 const logicGateTypes=new Set(['and','or','not','nand','xor']);
 
 function isHighImpedance(value){return value===SIGNAL_Z;}
@@ -43,6 +44,9 @@ function portDefinitions(module){
   else if(module.type==='attenuator'){
     add(Array.from({length:4},(_,i)=>`in${i+1}`),input(0,'continuous'));
     add(Array.from({length:4},(_,i)=>`out${i+1}`),output('continuous'));
+  }else if(module.type==='buffer'){
+    add(Array.from({length:4},(_,i)=>`in${i+1}`),input(null,'continuous'));
+    add(Array.from({length:4},(_,i)=>['a','b','c','d'].map(branch=>`out${i+1}${branch}`)).flat(),output('continuous'));
   }else if(logicGateTypes.has(module.type)){
     add(module.type==='not'?['in']:['a','b'],input(0));add(['out'],output());
   }else if(module.type==='clock')add(['out'],output());
@@ -296,6 +300,7 @@ class SignalEngine{
     if(module.type==='logic')return port==='high'?1:0;
     if(module.type==='buttons'&&/^out[1-4]$/.test(port)){const defaultValue=module.params.pullUp?1:0;return this.runtime.momentaryButtons.has(`${module.id}.${port}`)?1-defaultValue:defaultValue;}
     if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3),value=this._input(module,`in${channel}`,t,session,0);return isUnknown(value)?SIGNAL_X:signalNumber(value)*module.params[`gain${channel}`];}
+    if(module.type==='buffer'&&bufferOutputPattern.test(port)){const channel=port.match(bufferOutputPattern)[1];return this._rawInput(module,`in${channel}`,t,session);}
     if(logicGateTypes.has(module.type)&&port==='out'){
       const a=this._logicInput(module,module.type==='not'?'in':'a',t,session);if(module.type==='not')return this._logicNot(a);
       const b=this._logicInput(module,'b',t,session);if(module.type==='and')return this._logicAnd(a,b);if(module.type==='or')return this._logicOr(a,b);if(module.type==='nand')return this._logicNot(this._logicAnd(a,b));
@@ -338,6 +343,7 @@ class SignalEngine{
     if(info?.direction!=='output'&&network?.drivers.length===1)return this._bipolar(network.drivers[0],t,session);
     const value=this._readPort(id,t,session);if(isHighImpedance(value)||isUnknown(value))return 0;
     if(info?.module.type==='attenuator'&&/^out[1-4]$/.test(info.port)){const channel=info.port.slice(3),gain=info.module.params[`gain${channel}`];return this._bipolar(`${info.module.id}.in${channel}`,t,session)*gain;}
+    if(info?.module.type==='buffer'&&bufferOutputPattern.test(info.port))return this._bipolar(`${info.module.id}.in${info.port.match(bufferOutputPattern)[1]}`,t,session);
     return info?.module.type==='audioMixer'&&info.port==='out'?signalNumber(value):signalNumber(value)*2-1;
   }
   bipolarSignal(id,t){return this._solveWithSession(id,t,(session)=>this._bipolar(id,t,session));}
@@ -405,6 +411,7 @@ class SignalEngine{
     if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))return this._frequency(`${module.id}.clock`,visited,potential)/10;
     if(module.type==='4093'&&/^osc[A-D]$/.test(port)||module.type==='40106'&&/^osc[1-6]$/.test(port))return module.params[port];
     if(module.type==='attenuator'&&/^out[1-4]$/.test(port)){const channel=port.slice(3);return module.params[`gain${channel}`]>0?this._frequency(`${module.id}.in${channel}`,visited,potential):0;}
+    if(module.type==='buffer'&&bufferOutputPattern.test(port))return this._frequency(`${module.id}.in${port.match(bufferOutputPattern)[1]}`,visited,potential);
     if(logicGateTypes.has(module.type)&&port==='out'){const inputs=module.type==='not'?['in']:['a','b'];return Math.min(1800,inputs.reduce((sum,inputName)=>sum+this._frequency(`${module.id}.${inputName}`,new Set(visited),potential),0));}
     return 0;
   }

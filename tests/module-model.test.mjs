@@ -7,6 +7,7 @@ const appUrl=new URL('../app.js',import.meta.url);
 const appSource=fs.readFileSync(appUrl,'utf8');
 const engineSource=fs.readFileSync(new URL('../signal-engine.js',import.meta.url),'utf8');
 const stylesSource=fs.readFileSync(new URL('../styles.css',import.meta.url),'utf8');
+const indexSource=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 
 function createModel(modules){
   const connections=[];
@@ -50,6 +51,26 @@ function createFrequencyRangeMath(){
   const context={};vm.createContext(context);
   vm.runInContext(`${appSource.slice(start,end)}globalThis.ranges={oscillatorFrequencyRanges,oscillatorFrequencyRange,oscillatorFrequencyParams,mapFrequencyRange,formatFrequency};`,context);
   return context.ranges;
+}
+
+function createAnalyzerMath(){
+  const start=appSource.indexOf('const logicAnalyzerDivisions');
+  const end=appSource.indexOf('function normalizeScopeTargets');
+  assert.notEqual(start,-1,'No se encontró la escala temporal del analizador');
+  assert.notEqual(end,-1,'No se encontró el final de la matemática temporal');
+  const context={state:{scopeTimeDiv:.05}};vm.createContext(context);
+  vm.runInContext(`${appSource.slice(start,end)}globalThis.analyzer={logicAnalyzerDivisions,logicAnalyzerWindow,logicAnalyzerSampleRate,formatScopeTime};`,context);
+  return context;
+}
+
+function createScopeResizeMath(){
+  const start=appSource.indexOf('function scopeResizeDimensions');
+  const end=appSource.indexOf('const scopeResizeObserver');
+  assert.notEqual(start,-1,'No se encontró la matemática de resize');
+  assert.notEqual(end,-1,'No se encontró el final de la matemática de resize');
+  const context={};vm.createContext(context);
+  vm.runInContext(`${appSource.slice(start,end)}globalThis.resizeScope=scopeResizeDimensions;`,context);
+  return context.resizeScope;
 }
 
 const logic={id:'logic',type:'logic',params:{}};
@@ -285,6 +306,35 @@ test('El atenuador cuádruple regula cuatro señales sin mezclarlas',()=>{
   const audioHigh=model.signal('audio.out',.01),audioLow=model.signal('audio.out',.06);
   assert.ok(audioHigh>0&&audioLow<0,'También debe atenuar una señal bipolar sin introducir offset');
   assert.ok(Math.abs(Math.abs(audioHigh)-Math.abs(audioLow))<1e-12);
+});
+
+test('Buffer 4×4 replica cada entrada sin mezclar canales ni realimentar sus salidas',()=>{
+  const buffer={id:'buffer',type:'buffer',params:{}};
+  const attenuator={id:'attenuator',type:'attenuator',params:{gain1:.25,gain2:0,gain3:0,gain4:0}};
+  const model=createModel([logic,attenuator,buffer]);
+
+  assert.equal(model.signal('buffer.out1a',0),model.SIGNAL_Z,'Una entrada libre debe conservar alta impedancia');
+  model.connect('logic.high','buffer.in1');
+  for(const branch of ['a','b','c','d'])assert.equal(model.signal(`buffer.out1${branch}`,.01),1);
+  assert.equal(model.signal('buffer.out2a',.01),model.SIGNAL_Z,'Los otros canales deben permanecer independientes');
+
+  model.connect('logic.high','attenuator.in1');model.connect('attenuator.out1','buffer.in3');
+  for(const branch of ['a','b','c','d'])assert.equal(model.signal(`buffer.out3${branch}`,.02),.25,'Debe copiar valores continuos sin cuantizarlos');
+
+  model.connectNet('logic.low','buffer.out1a');
+  assert.equal(model.signal('buffer.out1a',.03),model.SIGNAL_X,'Una salida enfrentada a otro driver debe mostrar contención');
+  assert.equal(model.signal('buffer.out1b',.03),1,'La contención de una copia no debe afectar a sus hermanas');
+  assert.equal(model.signal('buffer.in1',.03),1,'La salida no debe conducir hacia atrás hasta la entrada');
+});
+
+test('Buffer 4×4 conserva clocks en sus cuatro copias',()=>{
+  const model=createModel([clock,{id:'buffer',type:'buffer',params:{}}]);
+  model.connect('clock.out','buffer.in2');
+  for(const branch of ['a','b','c','d']){
+    assert.equal(model.freqOfOutput(`buffer.out2${branch}`),10);
+    assert.equal(model.signal(`buffer.out2${branch}`,.01),1);
+    assert.equal(model.signal(`buffer.out2${branch}`,.06),0);
+  }
 });
 
 test('CD4040 divide en flancos descendentes, como el chip CMOS',()=>{
@@ -534,12 +584,77 @@ test('El SVG de cables conserva coordenadas 1:1 dentro del canvas desplazable',(
   assert.ok(appSource.includes("svg.setAttribute('width',w);svg.setAttribute('height',h)"),'drawCables debe dimensionar el SVG con todo el contenido desplazable');
 });
 
-test('El template default base se siembra sin alterar el laboratorio vacío',()=>{
+test('El scroll no reconstruye cables y los redibujados frecuentes se agrupan por frame',()=>{
+  assert.ok(appSource.includes('let cableDrawFrame=0'));
+  assert.ok(appSource.includes('if(cableDrawFrame)return;'),'El scheduler debe admitir un solo frame pendiente');
+  assert.ok(appSource.includes('cancelAnimationFrame(cableDrawFrame)'),'Un dibujo inmediato debe cancelar el frame redundante');
+  assert.ok(appSource.includes("window.addEventListener('resize',scheduleCableDraw)"));
+  assert.ok(appSource.includes('builderDrag.element.style.top=`${builderDrag.module.y}px`')&&appSource.includes('stage.style.height=`${canvasStageHeight()}px`;scheduleCableDraw()'),'Mover módulos debe agrupar redibujados');
+  assert.ok(!appSource.includes("addEventListener('scroll'"),'El SVG comparte las coordenadas del canvas y no debe redibujarse al hacer scroll');
+  assert.ok(appSource.includes("el.addEventListener('wheel'"),'La optimización no debe quitar el control de perillas con la rueda');
+});
+
+test('El arranque restaura el último template seleccionado y usa base como fallback',()=>{
   assert.ok(appSource.includes("name:'base'"));
-  assert.ok(appSource.includes("{id:'u1',type:'clock',boardId:'proto-1'"));
-  assert.ok(appSource.includes("{id:'u2',type:'4040',boardId:'proto-1'"));
-  assert.ok(appSource.includes("{id:'u3',type:'audioMixer',boardId:'proto-1'"));
-  assert.ok(appSource.includes("ensureDefaultTemplates();renderTemplateOptions('base');resetLab({record:false})"),'La siembra debe ocurrir antes de mostrar templates pero el canvas debe reiniciarse vacío');
+  assert.ok(appSource.includes("{id:'u1',type:'clock',x:70,y:78"));
+  assert.ok(appSource.includes("{id:'u2',type:'4040',x:340,y:72"));
+  assert.ok(appSource.includes("{id:'u3',type:'audioMixer',x:710,y:78"));
+  assert.ok(appSource.includes("const selectedTemplateStorageKey='lunetta-selected-template-v1'"));
+  assert.ok(appSource.includes("remembered=readSelectedTemplate(),name=templates.some(template=>template.name===remembered)?remembered:templates.some(template=>template.name==='base')?'base'"));
+  assert.ok(appSource.includes('ensureDefaultTemplates();loadStartupTemplate()'),'La siembra debe ocurrir antes de restaurar el template seleccionado');
+});
+
+test('El builder usa un canvas libre y protoboards repetidas sólo como fondo',()=>{
+  assert.ok(appSource.includes('const initialBuilder={modules:[],nextModule:1}'),'El layout vacío no debe mantener placas editables');
+  assert.ok(appSource.includes('const decorativeBoardHeight=315,decorativeBoardGap=18,decorativeBoardMinimum=6'));
+  assert.ok(appSource.includes('class="breadboard decorative-board" aria-hidden="true"'));
+  assert.ok(appSource.includes('<div class="module-layer">${builder.modules.map(builderModuleMarkup).join'), 'Todos los módulos deben compartir una capa global');
+  assert.ok(appSource.includes('delete normalized.boardId'),'Los templates antiguos deben migrar sus módulos a coordenadas globales');
+  assert.ok(!indexSource.includes('builderBoardSelect')&&!indexSource.includes('addBoardBtn'),'La barra lateral no debe conservar selección ni creación de placas');
+  assert.ok(!appSource.includes("closest('.editable-board')"),'Drop y movimiento no deben depender de una protoboard');
+  assert.match(stylesSource,/\.decorative-board-layer\{[^}]*pointer-events:none/,'El fondo no debe capturar interacción');
+});
+
+test('El analizador es redimensionable y TIME/DIV adapta el muestreo a altas frecuencias',()=>{
+  const context=createAnalyzerMath(),analyzer=context.analyzer,resizeScope=createScopeResizeMath();
+  assert.equal(analyzer.logicAnalyzerDivisions,10);
+  context.state.scopeTimeDiv=.0005;
+  assert.equal(analyzer.logicAnalyzerWindow(),.005);
+  assert.equal(analyzer.logicAnalyzerSampleRate(),24000,'0,5 ms/div debe muestrear muy por encima de 1800 Hz');
+  context.state.scopeTimeDiv=.2;
+  assert.equal(analyzer.logicAnalyzerWindow(),2);
+  assert.equal(analyzer.logicAnalyzerSampleRate(),1200);
+  assert.deepEqual({...resizeScope('se',470,225,100,50)},{width:570,height:275});
+  assert.deepEqual({...resizeScope('sw',470,225,-100,50)},{width:570,height:275});
+  assert.deepEqual({...resizeScope('nw',470,225,-100,-50)},{width:570,height:275});
+  assert.ok(indexSource.includes('id="scopeTimeDiv"')&&indexSource.includes('value="0.0005"'));
+  assert.match(stylesSource,/\.scope-card\{[^}]*resize:both/,'La tarjeta debe poder estirarse desde su esquina');
+  assert.equal((indexSource.match(/data-scope-resize=/g)||[]).length,4,'Debe haber un tirador explícito en cada esquina');
+  assert.ok(appSource.includes('const scopeResizeObserver=new ResizeObserver'));
+  assert.ok(appSource.includes("pushHistory('redimensionar analizador')"),'El resize explícito debe poder deshacerse');
+  assert.ok(appSource.includes("patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight']"),'Tamaño y escala deben persistir en templates');
+});
+
+test('Templates separa Guardar cambios, Guardar como y borrado confirmado',()=>{
+  assert.ok(indexSource.includes('id="saveTemplateBtn"')&&indexSource.includes('GUARDAR CAMBIOS'));
+  assert.ok(indexSource.includes('id="saveAsTemplateBtn"')&&indexSource.includes('GUARDAR COMO'));
+  assert.ok(appSource.includes('function saveCurrentTemplate()'));
+  assert.ok(appSource.includes('templates.splice(existing,1,currentTemplate(name))'),'Guardar debe sobrescribir directamente el template actual');
+  assert.ok(appSource.includes('function saveTemplateAs()'));
+  assert.ok(appSource.includes('state.templateName=name;rememberSelectedTemplate(name)'),'Guardar como debe convertir el nuevo template en actual');
+  assert.ok(appSource.includes("rememberSelectedTemplate(event.target.value||null)"),'El selector debe persistirse aunque todavía no se haya cargado');
+  assert.ok(appSource.includes("button.textContent='CONFIRMAR BORRADO'"));
+  assert.ok(appSource.includes('writeTemplates(templates.filter(template=>template.name!==name))'));
+});
+
+test('Base es de solo lectura y los demás templates admiten escritura y borrado',()=>{
+  assert.ok(appSource.includes("function isBaseTemplate(name){return String(name||'').trim().toLowerCase()==='base';}"));
+  assert.ok(appSource.includes("if(isBaseTemplate(name)){announce('Base es de solo lectura. Escribí otro nombre y usá GUARDAR COMO.')"),'Guardar cambios debe rechazar base');
+  assert.ok(appSource.includes("if(isBaseTemplate(name)){announce('El nombre “base” está reservado"),'Guardar como no debe sobrescribir base');
+  assert.ok(appSource.includes("if(isBaseTemplate(name)){resetTemplateDeleteConfirmation()"),'El borrado debe proteger base incluso si se invoca programáticamente');
+  assert.ok(appSource.includes("save.disabled=!exists||readOnly"));
+  assert.ok(appSource.includes("remove.disabled=!select?.value||protectedSelection"));
+  assert.ok(indexSource.includes('id="saveAsTemplateBtn"'),'Guardar como debe permanecer disponible para derivar un template editable');
 });
 
 test('La UI acepta jacks I/O como origen y destino de cables de red',()=>{
@@ -553,4 +668,11 @@ test('La UI acepta jacks I/O como origen y destino de cables de red',()=>{
   assert.ok(appSource.includes("builderJack(module,'common','COMMON I/O','io',true)"),'COMMON del CD4051 debe ser un único jack I/O');
   assert.ok(appSource.includes("[`ch${index}`,`I/O ${index}`,'io']"),'Los ocho canales del CD4051 deben renderizarse como I/O');
   assert.ok(!appSource.includes('commonOut')&&!appSource.includes('commonIn'),'La UI no debe conservar puertos duplicados del antiguo CD4051');
+});
+
+test('La UI ofrece el buffer 4×4 con cuatro entradas y dieciséis salidas',()=>{
+  assert.ok(appSource.includes("buffer:{label:'4× BUFFER · 1→4'"),'El buffer debe estar disponible en la paleta');
+  assert.ok(appSource.includes('function builderBuffer(module)'));
+  assert.ok(appSource.includes("['A','B','C','D'].map(branch=>builderJack(module,`out${channel}${branch.toLowerCase()}`"),'Cada canal debe renderizar cuatro outputs');
+  assert.match(stylesSource,/\.buffer-outputs\{display:grid;grid-template-columns:repeat\(4,1fr\)/,'Las cuatro copias deben conservar una disposición legible');
 });

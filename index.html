@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Lunetta CMOS Lab</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css?v=31" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
   <div class="app-shell">
@@ -53,8 +53,12 @@
 
       <div class="side-section compact template-panel">
         <div class="side-label">MIS TEMPLATES</div>
-        <input id="templateName" class="lab-input" maxlength="32" placeholder="Nombre del template" aria-label="Nombre del template" />
-        <button id="saveTemplateBtn" class="btn block">GUARDAR ESTADO ACTUAL</button>
+        <div id="templateCurrent" class="template-current">ACTUAL · SIN GUARDAR</div>
+        <button id="saveTemplateBtn" class="btn block" disabled>GUARDAR CAMBIOS</button>
+        <label class="field-label" for="templateName">NOMBRE PARA GUARDAR COMO</label>
+        <input id="templateName" class="lab-input" maxlength="32" placeholder="Nuevo nombre" aria-label="Nombre para guardar como" />
+        <button id="saveAsTemplateBtn" class="btn block">GUARDAR COMO</button>
+        <label class="field-label" for="templateSelect">TEMPLATES GUARDADOS</label>
         <select id="templateSelect" class="lab-select" aria-label="Templates guardados"><option value="">Sin templates guardados</option></select>
         <div class="template-actions">
           <button id="loadTemplateBtn" class="btn" disabled>CARGAR</button>
@@ -64,13 +68,9 @@
 
       <div class="side-section compact builder-panel">
         <div class="side-label">LAB BUILDER</div>
-        <label class="field-label" for="builderBoardSelect">PROTOBOARD ACTIVA</label>
-        <select id="builderBoardSelect" class="lab-select" aria-label="Protoboard activa"></select>
-        <button id="addBoardBtn" class="btn block">+ AGREGAR PROTOBOARD</button>
-
         <div class="field-label">MÓDULOS · ARRASTRAR AL CANVAS</div>
         <div id="modulePalette" class="module-palette" aria-label="Paleta de módulos"></div>
-        <div class="hint builder-hint">Arrastrá una tarjeta a cualquier placa y soltala donde quieras. También podés hacer clic para agregarla a la placa activa. En frecuencias, mantené <b>Shift</b> para ajustar de a 1 Hz en AUDIO o 0,01 Hz en LFO.</div>
+        <div class="hint builder-hint">El canvas es libre: las protoboards son una referencia visual de fondo. Arrastrá una tarjeta y soltala en cualquier posición, o hacé clic para agregarla automáticamente. En frecuencias, mantené <b>Shift</b> para ajustar de a 1 Hz en AUDIO o 0,01 Hz en LFO.</div>
       </div>
     </aside>
 
@@ -78,14 +78,18 @@
       <svg id="cables" class="cables" aria-label="Cables del patch"></svg>
       <div class="workspace-head">
         <div>
-          <div class="crumb">WORKBENCH / EMPTY LAB</div>
+          <div class="crumb">WORKBENCH / FREE CANVAS</div>
           <h1 id="patchTitle">Laboratorio vacío</h1>
         </div>
         <div class="scope-card">
-          <div class="scope-toolbar"><span>ANALIZADOR LÓGICO</span><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button></div>
+          <div class="scope-toolbar"><span>ANALIZADOR LÓGICO</span><div class="scope-time-control"><label for="scopeTimeDiv">TIME/DIV</label><select id="scopeTimeDiv" aria-label="Tiempo por división"><option value="0.0005">0,5 ms</option><option value="0.001">1 ms</option><option value="0.002">2 ms</option><option value="0.005">5 ms</option><option value="0.01">10 ms</option><option value="0.02">20 ms</option><option value="0.05" selected>50 ms</option><option value="0.1">100 ms</option><option value="0.2">200 ms</option></select></div><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button></div>
           <canvas id="scope" width="470" height="156"></canvas>
           <div id="scopeTraces" class="scope-traces" aria-label="Señales observadas"></div>
-          <div class="scope-meta"><span>VENTANA 600 ms · LOW / HIGH / Z / X</span><span id="scopeLabel">SIN SEÑAL</span></div>
+          <div class="scope-meta"><span id="scopeWindowLabel">10 DIV · 50 ms/DIV · LOW / HIGH / Z / X</span><span id="scopeLabel">SIN SEÑAL</span></div>
+          <button class="scope-resize-handle nw" type="button" data-scope-resize="nw" aria-label="Redimensionar analizador desde la esquina superior izquierda"></button>
+          <button class="scope-resize-handle ne" type="button" data-scope-resize="ne" aria-label="Redimensionar analizador desde la esquina superior derecha"></button>
+          <button class="scope-resize-handle sw" type="button" data-scope-resize="sw" aria-label="Redimensionar analizador desde la esquina inferior izquierda"></button>
+          <button class="scope-resize-handle se" type="button" data-scope-resize="se" aria-label="Redimensionar analizador desde la esquina inferior derecha"></button>
         </div>
       </div>
 
@@ -94,7 +98,7 @@
     </main>
   </div>
 
-  <script src="signal-engine.js?v=3"></script>
-  <script src="app.js?v=31"></script>
+  <script src="signal-engine.js?v=4"></script>
+  <script src="app.js?v=40"></script>
 </body>
 </html>
