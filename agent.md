@@ -416,7 +416,7 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 
 `normalizedCanvasModules()` admite el formato anterior con `boards` / `boardId`: suma un offset vertical por placa, elimina `boardId` y restaura cada módulo en el canvas global. Los nuevos guardados ya no serializan placas. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
 
-`defaultTemplates()` construye una biblioteca canónica formada por `base`, ocho patches didácticos y `Rungler`. `ensureDefaultTemplates()` elimina de `localStorage` cualquier copia homónima —comparando sin distinguir mayúsculas—, vuelve a insertar las versiones del código en su orden pedagógico y conserva después todos los templates propios:
+`defaultTemplates()` construye una biblioteca canónica formada por `base`, nueve patches didácticos y `Rungler`. `ensureDefaultTemplates()` elimina de `localStorage` cualquier copia homónima —comparando sin distinguir mayúsculas—, vuelve a insertar las versiones del código en su orden pedagógico y conserva después todos los templates propios:
 
 1. `base`: Variable Clock, CD4040 y Audio Mixer sin cables.
 2. `01 · Primer pulso`: LFO, Fixed Logic y LEDs para distinguir pulso, HIGH y LOW.
@@ -426,10 +426,11 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 6. `05 · Matriz de ritmos`: cuatro divisiones atraviesan una Switch Matrix permutada, se combinan en Matrix Mixer y modulan cuatro osciladores.
 7. `melodias 5ta y ritmitos`: Variable Clock y CD4040 seleccionan mediante CD4051 qué paso reinicia el CD4017; Gate to Trigger, NOT y dos gates del 4093 forman las voces rítmicas.
 8. `sabroso`: Q1/Q3 pasan por XOR, Q2 se invierte y Q4 actúa directamente; esas ramas disparan tres gates del 4093 y OSC B automodula CV A.
-9. `ByteBeat`: Clock a 1800 Hz y CD4040 generan `t`; cinco XOR, dos AND, un OR y un NOT construyen ocho bits que alimentan LEDs y DAC R-2R antes del Audio Mixer.
-10. `Rungler`: CD40106, XOR, CD4015 encadenado A→B, DAC, buffer, atenuador, LEDs, Audio Mixer y feedback CV.
+9. `4017-en-cadena`: Q9 del primer CD4017 inhibe su Clock y abre mediante AND el Clock del segundo; Q9 del segundo resetea el primero y Q0 del primero resetea el segundo.
+10. `ByteBeat`: Clock a 1800 Hz y CD4040 generan `t`; cinco XOR, dos AND, un OR y un NOT construyen ocho bits que alimentan LEDs y DAC R-2R antes del Audio Mixer.
+11. `Rungler`: CD40106, XOR, CD4015 encadenado A→B, DAC, buffer, atenuador, LEDs, Audio Mixer y feedback CV.
 
-`canonicalTemplateNames` reserva esos diez nombres. `isDefaultTemplate()` protege la biblioteca completa: se puede cargar, observar, modificar temporalmente y exportar, pero no sobrescribir con `GUARDAR CAMBIOS`, eliminar ni reutilizar su nombre en `GUARDAR COMO`. Para conservar una derivación hay que elegir un nombre propio. Esta reconstrucción canónica también actualiza automáticamente ejemplos antiguos cuando cambia su implementación.
+`canonicalTemplateNames` reserva esos once nombres. `isDefaultTemplate()` protege la biblioteca completa: se puede cargar, observar, modificar temporalmente y exportar, pero no sobrescribir con `GUARDAR CAMBIOS`, eliminar ni reutilizar su nombre en `GUARDAR COMO`. Para conservar una derivación hay que elegir un nombre propio. Esta reconstrucción canónica también actualiza automáticamente ejemplos antiguos cuando cambia su implementación.
 
 La clave `lunetta-selected-template-v1` guarda solamente el nombre elegido en el selector; nunca duplica su patch. Cambiar el selector actualiza esa clave aunque todavía no se pulse `CARGAR`, de modo que un reload abre esa selección. `GUARDAR CAMBIOS` sobrescribe directamente el template indicado como `ACTUAL`, sin pedir otro nombre. `GUARDAR COMO` usa el campo de nombre, crea otro registro —o confirma antes de reemplazar uno homónimo— y lo convierte en actual. Ambos actualizan la selección persistida.
 
@@ -490,6 +491,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - doble registro, flancos ascendentes, Reset HIGH, `X` por etapas, cascada A→B y cache por eventos del CD4015;
 - patch `melodias 5ta y ritmitos`, con sus ocho rutas de reset seleccionable y dos ramas Gate to Trigger;
 - patch `sabroso`, con sus combinaciones XOR/NOT, tres gates y automodulación OSC B → CV A;
+- patch `4017-en-cadena`, con inhibición en Q9, clock condicionado por AND, resets cruzados y avance completo de ambos contadores;
 - patch `ByteBeat`, sus ocho expresiones booleanas, las 35 conexiones y una paleta amplia de códigos DAC durante el ciclo de diez bits;
 - patch Rungler completo, feedback CV stateful, niveles escalonados y equivalencia entre cache y evaluación fresca;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
@@ -532,7 +534,7 @@ Después de cambios en UI:
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div y redimensionar el panel desde la esquina.
-13. Confirmar que `base`, los cinco ejemplos numerados, `melodias 5ta y ritmitos`, `sabroso`, `ByteBeat` y `Rungler` muestran `SOLO LECTURA`, no permiten sobrescribir ni borrar y rechazan sus nombres en `GUARDAR COMO`. Derivar uno con otro nombre, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
+13. Confirmar que `base`, los cinco ejemplos numerados, `melodias 5ta y ritmitos`, `sabroso`, `4017-en-cadena`, `ByteBeat` y `Rungler` muestran `SOLO LECTURA`, no permiten sobrescribir ni borrar y rechazan sus nombres en `GUARDAR COMO`. Derivar uno con otro nombre, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
 16. Agregar un Buffer 4×4; conectar lógica, clock y CV a canales distintos, y comprobar sus cuatro copias sin interferencia entre ramas.
@@ -545,7 +547,7 @@ Después de cambios en UI:
 23. Agregar un DAC R-2R; conectar HIGH a B7 y B0, confirmar un CV aproximado de 0,506 y observar escalones al clockear los bits.
 24. Agregar Matrix Mixer; rutear una entrada a dos outputs con niveles distintos y confirmar que otra columna permanezca independiente.
 25. Agregar Switch Matrix; cerrar un cruce, pasar un clock fila↔columna, abrirlo y confirmar `Z`; cerrar varios cruces y comprobar que forman la misma red.
-26. Recorrer en orden los nueve ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `ByteBeat`, observar los ocho bits, la salida escalonada y el cambio de patrón al recablear una expresión; en `Rungler`, observar los ocho LEDs, varios niveles del DAC, modulación no periódica y audio. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
+26. Recorrer en orden los diez ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `4017-en-cadena`, observar el traspaso del primer monitor al segundo y el reinicio conjunto; en `ByteBeat`, observar los ocho bits, la salida escalonada y el cambio de patrón al recablear una expresión; en `Rungler`, observar los ocho LEDs, varios niveles del DAC, modulación no periódica y audio. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
 27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
 28. Revisar errores de consola.
 

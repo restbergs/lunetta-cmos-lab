@@ -11,7 +11,7 @@ const patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight']
 const undoStack=[];
 const templateStorageKey='lunetta-custom-templates-v6';
 const selectedTemplateStorageKey='lunetta-selected-template-v1';
-const canonicalTemplateNames=['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','ByteBeat','Rungler'];
+const canonicalTemplateNames=['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','4017-en-cadena','ByteBeat','Rungler'];
 const moduleCatalog={
   '4051':{label:'CD4051 · MUX/DEMUX 8:1',shortLabel:'4051',defaults:{}},
   '4066':{label:'CD4066 · QUAD BILATERAL SWITCH',shortLabel:'4066',defaults:{}},
@@ -198,6 +198,23 @@ function defaultSabrosoTemplate(){
   const scopeTargets=['u7.oscC','u2.q4','u2.q6','u2.q7','u2.q5'];
   return {version:6,name:'sabroso',updatedAt:'2026-08-26T14:25:36.607Z',scopeTarget:'u2.q5',scopeTargets,userCables,controls:{masterLevel:.9466666666666665,scopeTimeDiv:.1,scopeWidth:830,scopeHeight:404},builder:{modules,nextModule:11}};
 }
+function defaultChained4017Template(){
+  const modules=[
+    {id:'u1',type:'clock',x:24,y:365,params:{freq:7.003000000000005,shape:.5,lfoMode:true}},
+    {id:'u6',type:'4017',x:229,y:300,params:{}},
+    {id:'u7',type:'4017',x:235,y:621,params:{}},
+    {id:'u10',type:'and',x:24,y:630,params:{}},
+    {id:'u12',type:'leds',x:609,y:501,params:{color:'red'}},
+    {id:'u13',type:'leds',x:617,y:749,params:{color:'green'}}
+  ];
+  const userCables=[
+    ['u1.out','u6.clock'],['u1.out','u10.a'],['u10.out','u7.clock'],
+    ['u6.q0','u7.reset'],['u6.q9','u10.b'],['u6.q9','u6.clockEnable'],['u7.q9','u6.reset'],
+    ...Array.from({length:8},(_,index)=>[`u6.q${index+1}`,`u12.in${index+1}`]),
+    ...Array.from({length:8},(_,index)=>[`u7.q${index+1}`,`u13.in${index+1}`])
+  ];
+  return {version:6,name:'4017-en-cadena',updatedAt:'2026-08-26T16:39:44.036Z',scopeTarget:'silence',scopeTargets:[],userCables,controls:{masterLevel:.58,scopeTimeDiv:.05,scopeWidth:900,scopeHeight:378},builder:{modules,nextModule:14}};
+}
 function defaultByteBeatTemplate(){
   const modules=[
     {id:'u1',type:'clock',x:45,y:70,params:{freq:1800,shape:.5,lfoMode:false}},
@@ -254,7 +271,7 @@ function defaultRunglerTemplate(){
   const scopeTargets=['u1.osc1','u1.osc2','u3.qB2','u3.qB3','u3.qB4','u4.out'];
   return {version:6,name:'Rungler',updatedAt:'2026-08-25T00:00:00.000Z',scopeTarget:'u4.out',scopeTargets,userCables,controls:{masterLevel:.48,scopeTimeDiv:.002,scopeWidth:620,scopeHeight:300},builder:{modules,nextModule:9}};
 }
-function defaultTemplates(){return [defaultBaseTemplate(),...defaultLearningTemplates(),defaultMelodiesAndRhythmsTemplate(),defaultSabrosoTemplate(),defaultByteBeatTemplate(),defaultRunglerTemplate()];}
+function defaultTemplates(){return [defaultBaseTemplate(),...defaultLearningTemplates(),defaultMelodiesAndRhythmsTemplate(),defaultSabrosoTemplate(),defaultChained4017Template(),defaultByteBeatTemplate(),defaultRunglerTemplate()];}
 function builderSnapshot(){return cloneData(builder);}
 function normalizedCanvasModules(snapshot){
   const boards=snapshot?.boards||[],legacy=boards.length>0;

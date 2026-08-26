@@ -1044,9 +1044,9 @@ test('El arranque restaura el último template seleccionado y usa base como fall
   assert.ok(appSource.includes('ensureDefaultTemplates();loadStartupTemplate()'),'La siembra debe ocurrir antes de restaurar el template seleccionado');
 });
 
-test('La biblioteca default contiene ocho patches educativos progresivos más Rungler',()=>{
+test('La biblioteca default contiene nueve patches educativos progresivos más Rungler',()=>{
   const templates=createCanonicalTemplates(),names=templates.map(template=>template.name);
-  assert.deepEqual(names,['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','ByteBeat','Rungler']);
+  assert.deepEqual(names,['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','4017-en-cadena','ByteBeat','Rungler']);
   for(const template of templates){
     const model=createModel(template.builder.modules),occupied=new Set();
     for(const [from,to] of template.userCables){
@@ -1086,6 +1086,30 @@ test('Sabroso conserva sus combinaciones rítmicas y la automodulación del 4093
   ];
   for(const route of expectedRoutes)assert.ok(template.userCables.some(cable=>cable[0]===route[0]&&cable[1]===route[1]),`Falta la ruta ${route.join(' → ')}`);
   assert.equal(template.userCables.length,13);assert.equal(template.scopeTarget,'u2.q5');assert.equal(template.builder.nextModule,11);
+});
+
+test('4017-en-cadena alterna ambos contadores mediante Clock Enable y resets cruzados',()=>{
+  const template=createCanonicalTemplates().find(item=>item.name==='4017-en-cadena'),types=template.builder.modules.map(module=>module.type);
+  assert.equal(types.filter(type=>type==='4017').length,2);assert.equal(types.filter(type=>type==='leds').length,2);
+  for(const type of ['clock','and'])assert.ok(types.includes(type),`Falta ${type} en 4017-en-cadena`);
+  const chainRoutes=[
+    ['u1.out','u6.clock'],['u1.out','u10.a'],['u6.q9','u10.b'],['u10.out','u7.clock'],
+    ['u6.q9','u6.clockEnable'],['u7.q9','u6.reset'],['u6.q0','u7.reset']
+  ];
+  for(const route of chainRoutes)assert.ok(template.userCables.some(cable=>cable[0]===route[0]&&cable[1]===route[1]),`Falta la ruta ${route.join(' → ')}`);
+  for(let step=1;step<=8;step++){
+    assert.ok(template.userCables.some(cable=>cable[0]===`u6.q${step}`&&cable[1]===`u12.in${step}`),`Falta Q${step} del primer monitor`);
+    assert.ok(template.userCables.some(cable=>cable[0]===`u7.q${step}`&&cable[1]===`u13.in${step}`),`Falta Q${step} del segundo monitor`);
+  }
+  const model=createModel(template.builder.modules);connectAll(model,template.userCables);let firstReachedQ9=false,restarted=false;const secondStepsDuringHold=new Set();
+  for(let sample=0;sample<=560;sample++){
+    const time=sample/140,first=Array.from({length:10},(_,step)=>model.signal(`u6.q${step}`,time)).findIndex(Boolean),second=Array.from({length:10},(_,step)=>model.signal(`u7.q${step}`,time)).findIndex(Boolean);
+    assert.ok(first>=0&&second>=0,`Ambos contadores deben conservar un paso HIGH en t=${time}`);
+    if(first===9){firstReachedQ9=true;secondStepsDuringHold.add(second);}
+    if(firstReachedQ9&&first===0&&second===0)restarted=true;
+  }
+  assert.ok(firstReachedQ9,'El primer 4017 debe alcanzar Q9');assert.ok(secondStepsDuringHold.size>=5,`El segundo 4017 debe avanzar mientras el primero está inhibido, recibió ${[...secondStepsDuringHold]}`);assert.ok(restarted,'Q9 del segundo contador debe reiniciar el ciclo completo');
+  assert.equal(template.userCables.length,23);assert.equal(template.scopeTarget,'silence');assert.equal(template.builder.nextModule,14);
 });
 
 test('ByteBeat transforma diez bits de tiempo en un byte lógico audible',()=>{

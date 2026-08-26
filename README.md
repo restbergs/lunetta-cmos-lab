@@ -31,7 +31,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
 - Template inicial `base` usado como fallback de arranque y protegido como solo lectura: contiene Variable Clock, CD4040 y Audio Mixer sobre la primera protoboard decorativa.
-- Biblioteca canónica de nueve patches educativos, desde `01 · Primer pulso` hasta `Rungler`, todos protegidos como solo lectura.
+- Biblioteca canónica de diez patches educativos, desde `01 · Primer pulso` hasta `Rungler`, todos protegidos como solo lectura.
 - Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, tamaño/escala del analizador y señales observadas.
 - Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; cualquier default obliga a guardar con otro nombre y no puede borrarse.
 - Exportación del template seleccionado a un JSON versionado e importación de uno o varios templates. Los duplicados reciben el sufijo `(importado)` y la biblioteca canónica nunca se sobrescribe.
@@ -124,7 +124,7 @@ La Switch Matrix no suma señales. Sus cuatro filas y cuatro columnas son jacks 
 
 ## Biblioteca de templates educativos
 
-Además de `base`, el laboratorio incluye nueve patches ordenados de menor a mayor complejidad:
+Además de `base`, el laboratorio incluye diez patches ordenados de menor a mayor complejidad:
 
 1. `01 · Primer pulso`: clock LFO, HIGH/LOW fijos y monitor LED.
 2. `02 · Divisiones binarias`: Clock → CD4040, ocho LEDs y mezcla audible de divisiones.
@@ -133,10 +133,17 @@ Además de `base`, el laboratorio incluye nueve patches ordenados de menor a may
 5. `05 · Matriz de ritmos`: Switch Matrix permutable, Matrix Mixer de CV y cuatro voces moduladas.
 6. `melodias 5ta y ritmitos`: reset variable del CD4017 mediante CD4051, divisiones del CD4040 y dos voces disparadas del 4093.
 7. `sabroso`: combinaciones XOR e invertidas de las divisiones del CD4040 disparan tres voces del 4093, una de ellas automodulada.
-8. `ByteBeat`: un CD4040 funciona como contador `t`; ocho expresiones booleanas forman un byte visible en LEDs y audible mediante el DAC R-2R.
-9. `Rungler`: registro CD4015, XOR, DAC escalonado y feedback CV entre dos osciladores.
+8. `4017-en-cadena`: dos secuenciadores alternan mediante Clock Enable, una compuerta AND y resets cruzados; dos monitores muestran sus pasos.
+9. `ByteBeat`: un CD4040 funciona como contador `t`; ocho expresiones booleanas forman un byte visible en LEDs y audible mediante el DAC R-2R.
+10. `Rungler`: registro CD4015, XOR, DAC escalonado y feedback CV entre dos osciladores.
 
 Todos son canónicos y de solo lectura. Se pueden cargar, modificar temporalmente y exportar, pero `GUARDAR CAMBIOS` y `ELIMINAR` quedan bloqueados. Para conservar una variación hay que escribir un nombre propio y usar `GUARDAR COMO`; los nombres de la biblioteca quedan reservados.
+
+## Template 4017-en-cadena
+
+El primer CD4017 recibe el Clock principal. Al alcanzar Q9, esa salida activa su propio Clock Enable y congela el contador; al mismo tiempo, la compuerta AND deja pasar el Clock hacia el segundo CD4017. Cuando el segundo llega a Q9, resetea el primero, cuya Q0 vuelve a resetear el segundo y comienza un ciclo nuevo. Los monitores rojo y verde muestran Q1–Q8 de cada contador; Q0 y Q9 quedan reservadas para la lógica de encadenado.
+
+Este patch encadena ambos secuenciadores mediante inhibición y resets cruzados, no mediante Carry Out. Es útil para visualizar una máquina de estados construida únicamente con niveles CMOS y para experimentar recableando el punto de transferencia o los pasos observados.
 
 ## Template ByteBeat
 
