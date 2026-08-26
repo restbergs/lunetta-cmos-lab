@@ -32,7 +32,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
 - Template inicial `base` usado como fallback de arranque y protegido como solo lectura: contiene Variable Clock, CD4040 y Audio Mixer sobre la primera protoboard decorativa.
 - Biblioteca canónica de diez patches educativos, desde `01 · Primer pulso` hasta `Rungler`, todos protegidos como solo lectura.
-- Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, tamaño/escala del analizador y señales observadas.
+- Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, posición/tamaño/escala del analizador y señales observadas.
 - Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; cualquier default obliga a guardar con otro nombre y no puede borrarse.
 - Exportación del template seleccionado a un JSON versionado e importación de uno o varios templates. Los duplicados reciben el sufijo `(importado)` y la biblioteca canónica nunca se sobrescribe.
 - CD4051, CD4066, CD4040, CD4015, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
@@ -49,7 +49,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Borrado total del cableado del patch en una sola acción reversible con `Ctrl+Z`.
 - Estados de señal LOW, HIGH y alta impedancia `Z`, además de valores continuos para CV/audio.
 - Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040, CD4015 y CD4017 accionados por flancos.
-- Analizador lógico redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
+- Analizador lógico flotante, arrastrable y redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
 - Audio Web Audio generado desde las señales digitales mediante `AudioWorklet`, con fallback de compatibilidad para navegadores antiguos.
 
 ## Modelo educativo del CD4040
@@ -88,7 +88,7 @@ El módulo expone ocho jacks de canal `I/O 0`–`I/O 7` y un único `COMMON I/O`
 
 Las redes pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`), contención/desconocido (`X`) o un valor continuo normalizado. Una red sin driver usa sus pulls virtuales o queda en `Z`; varios drivers iguales son compatibles y valores opuestos generan `X`. El CD4051 queda en `Z` cuando está inhibido o cuando una ruta no está seleccionada. Un oscilador NAND del 4093 detenido con gate LOW reposa en HIGH.
 
-Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch. Los cuatro tiradores de esquina permiten cambiar el tamaño del panel y el cambio se puede deshacer con `Ctrl+Z`. `TIME/DIV` controla diez divisiones horizontales; en las escalas más cortas el muestreo sube automáticamente hasta 24 kHz para representar correctamente señales rápidas de hasta 1800 Hz.
+Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch. El botón `✥` de la esquina superior permite mover el panel por el canvas; siempre se dibuja por encima de módulos y cables. Los cuatro tiradores de esquina permiten cambiar su tamaño. Movimiento y resize se pueden deshacer con `Ctrl+Z` y se guardan dentro del template. `TIME/DIV` controla diez divisiones horizontales; en las escalas más cortas el muestreo sube automáticamente hasta 24 kHz para representar correctamente señales rápidas de hasta 1800 Hz.
 
 ## Motor de señales — Etapa 1.5
 

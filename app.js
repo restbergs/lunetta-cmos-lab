@@ -1,13 +1,13 @@
 const state = {
   masterLevel:.58,audio:false,simulationPaused:false,pausedSimulationTime:0,
   selected:null,userCables:[],selectedCable:null,scopeTarget:'silence',scopeTargets:[],templateName:null,
-  scopeTimeDiv:.05,scopeWidth:470,scopeHeight:225,
+  scopeTimeDiv:.05,scopeWidth:470,scopeHeight:225,scopeX:null,scopeY:null,
   ctx:null,processor:null,gain:null,audioBackend:null,audioStarting:false,audioReady:false,audioTimeOffset:0,audioRevision:0
 };
 
 const wireColors=['#e65c44','#2f92c9','#7ba64e','#ad65b6','#e5a738','#4fa69b','#d94d83','#6f86d8','#d47737','#3f9c68'];
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight'];
+const patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight','scopeX','scopeY'];
 const undoStack=[];
 const templateStorageKey='lunetta-custom-templates-v6';
 const selectedTemplateStorageKey='lunetta-selected-template-v1';
@@ -677,8 +677,8 @@ function sanitizedImportedParams(type,value){
 }
 function sanitizedImportedControls(value){
   const source=value&&typeof value==='object'?value:{},timeDivisions=new Set([.0005,.001,.002,.005,.01,.02,.05,.1,.2]);
-  const masterLevel=Number(source.masterLevel),scopeTimeDiv=Number(source.scopeTimeDiv),scopeWidth=Number(source.scopeWidth),scopeHeight=Number(source.scopeHeight);
-  return {masterLevel:Number.isFinite(masterLevel)?Math.max(0,Math.min(1,masterLevel)):.58,scopeTimeDiv:timeDivisions.has(scopeTimeDiv)?scopeTimeDiv:.05,scopeWidth:Number.isFinite(scopeWidth)?Math.max(320,Math.min(900,scopeWidth)):470,scopeHeight:Number.isFinite(scopeHeight)?Math.max(220,Math.min(700,scopeHeight)):225};
+  const masterLevel=Number(source.masterLevel),scopeTimeDiv=Number(source.scopeTimeDiv),scopeWidth=Number(source.scopeWidth),scopeHeight=Number(source.scopeHeight),scopeX=source.scopeX===null?NaN:Number(source.scopeX),scopeY=source.scopeY===null?NaN:Number(source.scopeY);
+  return {masterLevel:Number.isFinite(masterLevel)?Math.max(0,Math.min(1,masterLevel)):.58,scopeTimeDiv:timeDivisions.has(scopeTimeDiv)?scopeTimeDiv:.05,scopeWidth:Number.isFinite(scopeWidth)?Math.max(320,Math.min(900,scopeWidth)):470,scopeHeight:Number.isFinite(scopeHeight)?Math.max(220,Math.min(700,scopeHeight)):225,scopeX:Number.isFinite(scopeX)?Math.max(0,Math.min(5000,scopeX)):null,scopeY:Number.isFinite(scopeY)?Math.max(0,Math.min(100000,scopeY)):null};
 }
 function sanitizedImportedTemplate(value,name){
   if(!value||typeof value!=='object'||!value.builder||typeof value.builder!=='object')throw new Error('Template incompleto');
@@ -733,7 +733,7 @@ function loadTemplate({name=$('#templateSelect').value,record=true,announceResul
   resetTemplateDeleteConfirmation();
   const template=readTemplates().find(item=>item.name===name);if(!template)return false;
   if(record)pushHistory(`cargar template ${name}`);state.templateName=name;rememberSelectedTemplate(name);state.scopeTarget=template.scopeTarget||'silence';state.scopeTargets=normalizeScopeTargets(template.scopeTargets||[state.scopeTarget]);
-  state.userCables=cloneData(template.userCables||[]);Object.assign(state,template.controls||{});restoreBuilder(template.builder||initialBuilder);
+  state.userCables=cloneData(template.userCables||[]);Object.assign(state,sanitizedImportedControls(template.controls));restoreBuilder(template.builder||initialBuilder);
   state.scopeTargets=state.scopeTargets.filter(port=>portCenter(port));state.scopeTarget=state.scopeTargets.at(-1)||'silence';resetSimulation({announceResult:false});clearSelection();clearCableSelection();renderTemplateOptions(name);$('#patchTitle').textContent=`Template · ${name}`;updateScopeLabel();syncControls();drawCables();if(announceResult)announce(`Template “${name}” cargado y simulación sincronizada.`);return true;
 }
 function loadStartupTemplate(){
@@ -969,7 +969,7 @@ function patchTargetAtPoint(clientX,clientY,sourcePort=state.selected){
 
 function resetLab({record=true}={}){
   if(record)pushHistory('reiniciar laboratorio');
-  state.templateName=null;rememberSelectedTemplate(null);state.userCables=[];resetBuilder();state.scopeTarget='silence';state.scopeTargets=[];clearSelection();clearCableSelection();resetSimulation({announceResult:false});renderTemplateOptions('base');$('#patchTitle').textContent='Laboratorio vacío';updateScopeLabel();
+  state.templateName=null;rememberSelectedTemplate(null);state.userCables=[];resetBuilder();state.scopeTarget='silence';state.scopeTargets=[];state.scopeX=null;state.scopeY=null;clearSelection();clearCableSelection();resetSimulation({announceResult:false});renderTemplateOptions('base');$('#patchTitle').textContent='Laboratorio vacío';updateScopeLabel();
   syncControls(); drawCables();
   announce('Laboratorio reiniciado: canvas libre vacío y simulación en fase cero.');
 }
@@ -1124,7 +1124,7 @@ $('#workspace').addEventListener('pointermove',event=>{
 $('#workspace').addEventListener('pointerup',()=>{if(builderDrag?.moved){renderBuilder();announce(`${moduleCatalog[builderDrag.module.type].label} movido.`)}builderDrag=null});
 $('#workspace').addEventListener('pointercancel',()=>{builderDrag=null});
 
-window.addEventListener('resize',scheduleCableDraw);
+window.addEventListener('resize',()=>{applyScopePosition();scheduleCableDraw();});
 $('#workspace').addEventListener('click',e=>{if(!e.target.closest?.('.cable-hit,.jack'))clearCableSelection()});
 window.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo();return;}
@@ -1132,31 +1132,83 @@ window.addEventListener('keydown',e=>{
   if(e.key==='Escape'){dragGesture=null;clearCablePreview();clearSelection();clearCableSelection();announce('Selección cancelada.')}
 });
 
-const scope=$('#scope'),scopeCard=$('.scope-card'),sctx=scope.getContext('2d');
+const scope=$('#scope'),scopeCard=$('.scope-card'),scopeMoveHandle=$('#scopeMoveHandle'),sctx=scope.getContext('2d');
 const logicAnalyzerHistory=[];
 let logicAnalyzerLastTime=null,logicAnalyzerTargetSignature='';
 function syncScopeCanvasSize(){
   const rect=scope.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width)),height=Math.max(1,Math.round(rect.height));
   if(scope.width!==width)scope.width=width;if(scope.height!==height)scope.height=height;
 }
+function scopeCardPosition(){
+  const workspace=$('#workspace'),workspaceRect=workspace.getBoundingClientRect(),rect=scopeCard.getBoundingClientRect();
+  return {x:rect.left-workspaceRect.left+workspace.scrollLeft,y:rect.top-workspaceRect.top+workspace.scrollTop};
+}
+function defaultScopePosition(width){
+  const workspace=$('#workspace'),head=$('.workspace-head'),workspaceRect=workspace.getBoundingClientRect(),headRect=head.getBoundingClientRect();
+  return {x:headRect.right-workspaceRect.left+workspace.scrollLeft-width,y:headRect.top-workspaceRect.top+workspace.scrollTop};
+}
+function clampedScopePosition(x,y,width,height){
+  const workspace=$('#workspace'),maxX=Math.max(0,workspace.scrollWidth-width),maxY=Math.max(0,workspace.scrollHeight-height);
+  return {x:Math.max(0,Math.min(maxX,x)),y:Math.max(0,Math.min(maxY,y))};
+}
+function applyScopePosition(){
+  if(!scopeCard)return;
+  const rect=scopeCard.getBoundingClientRect(),width=rect.width||state.scopeWidth,height=rect.height||state.scopeHeight,fallback=defaultScopePosition(width);
+  const position=clampedScopePosition(Number.isFinite(state.scopeX)?state.scopeX:fallback.x,Number.isFinite(state.scopeY)?state.scopeY:fallback.y,width,height);
+  scopeCard.style.left=position.x+'px';scopeCard.style.top=position.y+'px';
+}
 function applyScopeLayout(){
   if(!scopeCard)return;
   const width=Math.max(320,Math.min(900,Number(state.scopeWidth)||470)),height=Math.max(220,Math.min(700,Number(state.scopeHeight)||225));
-  scopeCard.style.width=`${width}px`;scopeCard.style.height=`${height}px`;requestAnimationFrame(syncScopeCanvasSize);
+  state.scopeWidth=width;state.scopeHeight=height;scopeCard.style.width=width+'px';scopeCard.style.height=height+'px';
+  const head=$('.workspace-head');if(head)head.style.minHeight=height+'px';
+  applyScopePosition();requestAnimationFrame(syncScopeCanvasSize);
 }
 function scopeResizeDimensions(direction,width,height,dx,dy){
   return {width:width+(direction.includes('e')?dx:-dx),height:height+(direction.includes('s')?dy:-dy)};
 }
 const scopeResizeObserver=new ResizeObserver(entries=>{
   const rect=entries[0]?.target.getBoundingClientRect();if(!rect)return;
-  state.scopeWidth=Math.round(rect.width);state.scopeHeight=Math.round(rect.height);syncScopeCanvasSize();scheduleCableDraw();
+  state.scopeWidth=Math.round(rect.width);state.scopeHeight=Math.round(rect.height);
+  const head=$('.workspace-head');if(head)head.style.minHeight=state.scopeHeight+'px';
+  applyScopePosition();syncScopeCanvasSize();scheduleCableDraw();
 });
 scopeResizeObserver.observe(scopeCard);
+let scopeMoveDrag=null;
+if(scopeMoveHandle){
+  scopeMoveHandle.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    const position=scopeCardPosition();
+    scopeMoveDrag={pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,x:position.x,y:position.y,moved:false};
+    scopeMoveHandle.setPointerCapture(event.pointerId);scopeCard.classList.add('scope-moving');event.preventDefault();
+  });
+  scopeMoveHandle.addEventListener('pointermove',event=>{
+    if(!scopeMoveDrag||scopeMoveDrag.pointerId!==event.pointerId)return;
+    const dx=event.clientX-scopeMoveDrag.startX,dy=event.clientY-scopeMoveDrag.startY;
+    if(!scopeMoveDrag.moved&&Math.hypot(dx,dy)>3){pushHistory('mover analizador');scopeMoveDrag.moved=true;}
+    if(!scopeMoveDrag.moved)return;
+    const rect=scopeCard.getBoundingClientRect(),position=clampedScopePosition(scopeMoveDrag.x+dx,scopeMoveDrag.y+dy,rect.width,rect.height);
+    state.scopeX=position.x;state.scopeY=position.y;applyScopePosition();
+  });
+  const finishScopeMove=event=>{
+    if(!scopeMoveDrag||scopeMoveDrag.pointerId!==event.pointerId)return;
+    const moved=scopeMoveDrag.moved;scopeMoveDrag=null;scopeCard.classList.remove('scope-moving');
+    if(moved)announce('Analizador movido a '+Math.round(state.scopeX)+' × '+Math.round(state.scopeY)+' px.');
+  };
+  scopeMoveHandle.addEventListener('pointerup',finishScopeMove);scopeMoveHandle.addEventListener('pointercancel',finishScopeMove);
+  scopeMoveHandle.addEventListener('keydown',event=>{
+    const changes={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]},change=changes[event.key];if(!change)return;
+    event.preventDefault();pushHistory('mover analizador');
+    const current=scopeCardPosition(),rect=scopeCard.getBoundingClientRect(),step=event.shiftKey?2:10,position=clampedScopePosition(current.x+Math.sign(change[0])*step,current.y+Math.sign(change[1])*step,rect.width,rect.height);
+    state.scopeX=position.x;state.scopeY=position.y;applyScopePosition();announce('Analizador movido a '+Math.round(state.scopeX)+' × '+Math.round(state.scopeY)+' px.');
+  });
+}
 let scopeResizeDrag=null;
 $$('[data-scope-resize]').forEach(handle=>{
   handle.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;
-    scopeResizeDrag={handle,direction:handle.dataset.scopeResize,startX:event.clientX,startY:event.clientY,width:scopeCard.getBoundingClientRect().width,height:scopeCard.getBoundingClientRect().height,moved:false};
+    const rect=scopeCard.getBoundingClientRect(),position=scopeCardPosition();
+    scopeResizeDrag={handle,direction:handle.dataset.scopeResize,startX:event.clientX,startY:event.clientY,width:rect.width,height:rect.height,x:position.x,y:position.y,moved:false};
     handle.setPointerCapture(event.pointerId);event.preventDefault();
   });
   handle.addEventListener('pointermove',event=>{
@@ -1165,13 +1217,15 @@ $$('[data-scope-resize]').forEach(handle=>{
     if(!scopeResizeDrag.moved&&Math.hypot(dx,dy)>3){pushHistory('redimensionar analizador');scopeResizeDrag.moved=true;}
     if(!scopeResizeDrag.moved)return;
     const dimensions=scopeResizeDimensions(scopeResizeDrag.direction,scopeResizeDrag.width,scopeResizeDrag.height,dx,dy);
-    state.scopeWidth=dimensions.width;state.scopeHeight=dimensions.height;applyScopeLayout();
+    const width=Math.max(320,Math.min(900,dimensions.width)),height=Math.max(220,Math.min(700,dimensions.height));
+    const x=scopeResizeDrag.x+(scopeResizeDrag.direction.includes('w')?scopeResizeDrag.width-width:0),y=scopeResizeDrag.y+(scopeResizeDrag.direction.includes('n')?scopeResizeDrag.height-height:0),position=clampedScopePosition(x,y,width,height);
+    state.scopeWidth=width;state.scopeHeight=height;state.scopeX=position.x;state.scopeY=position.y;applyScopeLayout();
   });
-  const finish=()=>{if(scopeResizeDrag?.handle!==handle)return;const moved=scopeResizeDrag.moved;scopeResizeDrag=null;if(moved)announce(`Analizador redimensionado a ${Math.round(state.scopeWidth)} × ${Math.round(state.scopeHeight)} px.`);};
+  const finish=()=>{if(scopeResizeDrag?.handle!==handle)return;const moved=scopeResizeDrag.moved;scopeResizeDrag=null;if(moved)announce('Analizador redimensionado a '+Math.round(state.scopeWidth)+' × '+Math.round(state.scopeHeight)+' px.');};
   handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',finish);
   handle.addEventListener('keydown',event=>{
     const changes={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]},change=changes[event.key];if(!change)return;
-    event.preventDefault();pushHistory('redimensionar analizador');state.scopeWidth+=change[0];state.scopeHeight+=change[1];applyScopeLayout();announce(`Analizador redimensionado a ${Math.round(state.scopeWidth)} × ${Math.round(state.scopeHeight)} px.`);
+    event.preventDefault();pushHistory('redimensionar analizador');state.scopeWidth+=change[0];state.scopeHeight+=change[1];applyScopeLayout();announce('Analizador redimensionado a '+Math.round(state.scopeWidth)+' × '+Math.round(state.scopeHeight)+' px.');
   });
 });
 function resetLogicAnalyzer(){

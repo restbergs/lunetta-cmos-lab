@@ -1028,7 +1028,7 @@ test('El scroll no reconstruye cables y los redibujados frecuentes se agrupan po
   assert.ok(appSource.includes('let cableDrawFrame=0'));
   assert.ok(appSource.includes('if(cableDrawFrame)return;'),'El scheduler debe admitir un solo frame pendiente');
   assert.ok(appSource.includes('cancelAnimationFrame(cableDrawFrame)'),'Un dibujo inmediato debe cancelar el frame redundante');
-  assert.ok(appSource.includes("window.addEventListener('resize',scheduleCableDraw)"));
+  assert.ok(appSource.includes("window.addEventListener('resize',()=>{applyScopePosition();scheduleCableDraw();})"),'Resize debe realinear el analizador y agrupar el redibujado de cables');
   assert.ok(appSource.includes('builderDrag.element.style.top=`${builderDrag.module.y}px`')&&appSource.includes('stage.style.height=`${canvasStageHeight()}px`;scheduleCableDraw()'),'Mover módulos debe agrupar redibujados');
   assert.ok(!appSource.includes("addEventListener('scroll'"),'El SVG comparte las coordenadas del canvas y no debe redibujarse al hacer scroll');
   assert.ok(appSource.includes("el.addEventListener('wheel'"),'La optimización no debe quitar el control de perillas con la rueda');
@@ -1154,7 +1154,7 @@ test('El builder usa un canvas libre y protoboards repetidas sólo como fondo',(
   assert.match(stylesSource,/\.decorative-board-layer\{[^}]*pointer-events:none/,'El fondo no debe capturar interacción');
 });
 
-test('El analizador es redimensionable y TIME/DIV adapta el muestreo a altas frecuencias',()=>{
+test('El analizador es flotante, movible, redimensionable y TIME/DIV adapta el muestreo',()=>{
   const context=createAnalyzerMath(),analyzer=context.analyzer,resizeScope=createScopeResizeMath();
   assert.equal(analyzer.logicAnalyzerDivisions,10);
   context.state.scopeTimeDiv=.0005;
@@ -1168,10 +1168,13 @@ test('El analizador es redimensionable y TIME/DIV adapta el muestreo a altas fre
   assert.deepEqual({...resizeScope('nw',470,225,-100,-50)},{width:570,height:275});
   assert.ok(indexSource.includes('id="scopeTimeDiv"')&&indexSource.includes('value="0.0005"'));
   assert.match(stylesSource,/\.scope-card\{[^}]*resize:both/,'La tarjeta debe poder estirarse desde su esquina');
+  assert.match(stylesSource,/\.scope-card\{[^}]*position:absolute;z-index:30/,'El analizador debe flotar por encima del canvas');
+  assert.ok(indexSource.includes('id="scopeMoveHandle"')&&indexSource.includes('Mover analizador por el canvas'));
   assert.equal((indexSource.match(/data-scope-resize=/g)||[]).length,4,'Debe haber un tirador explícito en cada esquina');
   assert.ok(appSource.includes('const scopeResizeObserver=new ResizeObserver'));
+  assert.ok(appSource.includes("pushHistory('mover analizador')"),'El movimiento debe poder deshacerse');
   assert.ok(appSource.includes("pushHistory('redimensionar analizador')"),'El resize explícito debe poder deshacerse');
-  assert.ok(appSource.includes("patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight']"),'Tamaño y escala deben persistir en templates');
+  assert.ok(appSource.includes("patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight','scopeX','scopeY']"),'Posición, tamaño y escala deben persistir en templates');
 });
 
 test('Templates separa Guardar cambios, Guardar como y borrado confirmado',()=>{
@@ -1190,7 +1193,7 @@ test('Templates se exportan en JSON versionado y se importan sin sobrescribir no
   const transfer=createTemplateTransfer(),raw={name:'Mi Patch',builder:{modules:[
     {id:'u1',type:'clock',x:-50,y:20,params:{freq:42}},
     {id:'u2',type:'leds',x:400,y:80,params:{color:'blue'}}
-  ]},userCables:[['u1.out','u2.in1'],['u1.invalid','u2.in1'],['u1.out','u2.in1']],scopeTargets:['u1.out','u2.in1'],controls:{masterLevel:2,scopeTimeDiv:.001,scopeWidth:1200,scopeHeight:100}};
+  ]},userCables:[['u1.out','u2.in1'],['u1.invalid','u2.in1'],['u1.out','u2.in1']],scopeTargets:['u1.out','u2.in1'],controls:{masterLevel:2,scopeTimeDiv:.001,scopeWidth:1200,scopeHeight:100,scopeX:555,scopeY:888}};
   const bundle={format:transfer.templateExportFormat,version:transfer.templateExportVersion,templates:[raw]};
   assert.equal(transfer.importedTemplateEntries(bundle).length,1);
   assert.equal(transfer.importedTemplateEntries(raw).length,1,'También debe aceptar un template individual');
@@ -1205,7 +1208,7 @@ test('Templates se exportan en JSON versionado y se importan sin sobrescribir no
   assert.equal(imported.builder.modules[0].params.freq,42);assert.equal(imported.builder.modules[0].params.shape,.5,'Los parámetros nuevos deben completar defaults');
   assert.deepEqual(structuredClone(imported.userCables),[['u1.out','u2.in1']]);
   assert.deepEqual(structuredClone(imported.scopeTargets),['u1.out'],'Sólo deben conservarse puertos observables válidos');
-  assert.equal(imported.controls.masterLevel,1);assert.equal(imported.controls.scopeWidth,900);assert.equal(imported.controls.scopeHeight,220);
+  assert.equal(imported.controls.masterLevel,1);assert.equal(imported.controls.scopeWidth,900);assert.equal(imported.controls.scopeHeight,220);assert.equal(imported.controls.scopeX,555);assert.equal(imported.controls.scopeY,888);
   assert.equal(transfer.templateExportFileName('Ácido / Patch'),'Acido-Patch.lunetta.json');
   assert.ok(indexSource.includes('id="exportTemplateBtn"')&&indexSource.includes('EXPORTAR JSON'));
   assert.ok(indexSource.includes('id="importTemplateFile"')&&indexSource.includes('accept="application/json,.json"'));

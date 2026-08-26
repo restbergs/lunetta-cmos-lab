@@ -39,7 +39,7 @@ No hay módulos base escondidos: todo lo interactivo visible al iniciar pertenec
 - selección de jack o cable;
 - `userCables`;
 - hasta seis salidas o puertos I/O observados por el analizador lógico;
-- `scopeTimeDiv`, `scopeWidth` y `scopeHeight` del analizador;
+- `scopeTimeDiv`, `scopeWidth`, `scopeHeight`, `scopeX` y `scopeY` del analizador;
 - nombre del template actualmente cargado/guardado;
 - offset entre el reloj de audio y el reloj lógico.
 
@@ -367,7 +367,7 @@ Cuando hay audio activo, los indicadores visuales usan una cola corta y `getOutp
 
 El analizador admite seis salidas y usa un contexto propio sincronizado desde el visual. Cada señal ocupa un carril; LOW y HIGH se muestran en los extremos y `Z` en la línea media. Las etiquetas permiten retirar trazas individualmente y `LIMPIAR` las quita todas sin tocar cables.
 
-La tarjeta `.scope-card` usa `resize: both`, cuatro controles `[data-scope-resize]` y un `ResizeObserver`: puede estirarse desde cualquiera de sus esquinas y el backing store del canvas acompaña sus dimensiones. El resize explícito entra al historial; el tamaño queda en `scopeWidth` / `scopeHeight`. `TIME/DIV` ofrece 0,5; 1; 2; 5; 10; 20; 50; 100 y 200 ms por cada una de las diez divisiones horizontales. `logicAnalyzerSampleRate()` adapta la captura a la ventana: conserva un mínimo de 1200 muestras/s y llega a 24 kHz en 0,5 ms/div, de modo que los osciladores de 1800 Hz mantengan varios puntos por ciclo.
+La tarjeta `.scope-card` es absoluta dentro de `#workspace` y usa un `z-index` superior al SVG de cables y a los módulos. El botón `#scopeMoveHandle` la desplaza por el canvas; `scopeX` / `scopeY` persisten su posición y `null` conserva la ubicación inicial alineada arriba a la derecha. Usa además `resize: both`, cuatro controles `[data-scope-resize]` y un `ResizeObserver`: puede estirarse desde cualquiera de sus esquinas y el backing store del canvas acompaña sus dimensiones. Movimiento y resize explícitos entran al historial; el tamaño queda en `scopeWidth` / `scopeHeight`. `TIME/DIV` ofrece 0,5; 1; 2; 5; 10; 20; 50; 100 y 200 ms por cada una de las diez divisiones horizontales. `logicAnalyzerSampleRate()` adapta la captura a la ventana: conserva un mínimo de 1200 muestras/s y llega a 24 kHz en 0,5 ms/div, de modo que los osciladores de 1800 Hz mantengan varios puntos por ciclo.
 
 ## Patching
 
@@ -398,7 +398,7 @@ Cada snapshot incluye:
 - conjunto de salidas del analizador;
 - template cargado;
 - volumen general;
-- tamaño y `TIME/DIV` del analizador.
+- posición, tamaño y `TIME/DIV` del analizador.
 
 El transporte no entra al historial: pausar, continuar o sincronizar no cambia el patch.
 
@@ -410,7 +410,7 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 - posiciones globales y parámetros;
 - cables;
 - volumen general;
-- tamaño y `TIME/DIV` del analizador;
+- posición, tamaño y `TIME/DIV` del analizador;
 - hasta seis destinos del analizador;
 - nombre y fecha de actualización.
 
@@ -513,7 +513,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
 - canvas global sin pertenencia de módulos a protoboards y normalización del layout anterior;
-- tamaño persistente y muestreo adaptativo del analizador según `TIME/DIV`;
+- posición flotante, tamaño persistente y muestreo adaptativo del analizador según `TIME/DIV`;
 - exportación/importación JSON versionada, validación, renombrado de duplicados y protección de `base`;
 - geometría 1:1 del SVG de cables dentro del canvas desplazable.
 - scroll sin reconstrucción del SVG y redibujado agrupado a un frame durante resize/arrastre.
@@ -533,7 +533,7 @@ Después de cambios en UI:
 9. Seleccionar, borrar y deshacer cables.
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
-12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div y redimensionar el panel desde la esquina.
+12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div, mover el panel desde `✥`, comprobar que queda sobre módulos/cables y redimensionarlo desde las cuatro esquinas.
 13. Confirmar que `base`, los cinco ejemplos numerados, `melodias 5ta y ritmitos`, `sabroso`, `4017-en-cadena`, `ByteBeat` y `Rungler` muestran `SOLO LECTURA`, no permiten sobrescribir ni borrar y rechazan sus nombres en `GUARDAR COMO`. Derivar uno con otro nombre, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.

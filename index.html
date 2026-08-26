@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Lunetta CMOS Lab</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css?v=42" />
+  <link rel="stylesheet" href="styles.css?v=43" />
 </head>
 <body>
   <div class="app-shell">
@@ -87,16 +87,17 @@
           <div class="crumb">WORKBENCH / FREE CANVAS</div>
           <h1 id="patchTitle">Laboratorio vacío</h1>
         </div>
-        <div class="scope-card">
-          <div class="scope-toolbar"><span>ANALIZADOR LÓGICO</span><div class="scope-time-control"><label for="scopeTimeDiv">TIME/DIV</label><select id="scopeTimeDiv" aria-label="Tiempo por división"><option value="0.0005">0,5 ms</option><option value="0.001">1 ms</option><option value="0.002">2 ms</option><option value="0.005">5 ms</option><option value="0.01">10 ms</option><option value="0.02">20 ms</option><option value="0.05" selected>50 ms</option><option value="0.1">100 ms</option><option value="0.2">200 ms</option></select></div><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button></div>
-          <canvas id="scope" width="470" height="156"></canvas>
-          <div id="scopeTraces" class="scope-traces" aria-label="Señales observadas"></div>
-          <div class="scope-meta"><span id="scopeWindowLabel">10 DIV · 50 ms/DIV · LOW / HIGH / Z / X</span><span id="scopeLabel">SIN SEÑAL</span></div>
-          <button class="scope-resize-handle nw" type="button" data-scope-resize="nw" aria-label="Redimensionar analizador desde la esquina superior izquierda"></button>
-          <button class="scope-resize-handle ne" type="button" data-scope-resize="ne" aria-label="Redimensionar analizador desde la esquina superior derecha"></button>
-          <button class="scope-resize-handle sw" type="button" data-scope-resize="sw" aria-label="Redimensionar analizador desde la esquina inferior izquierda"></button>
-          <button class="scope-resize-handle se" type="button" data-scope-resize="se" aria-label="Redimensionar analizador desde la esquina inferior derecha"></button>
-        </div>
+      </div>
+
+      <div class="scope-card">
+        <div class="scope-toolbar"><button id="scopeMoveHandle" class="scope-move-handle" type="button" aria-label="Mover analizador por el canvas" title="Mover analizador">✥</button><span>ANALIZADOR LÓGICO</span><div class="scope-time-control"><label for="scopeTimeDiv">TIME/DIV</label><select id="scopeTimeDiv" aria-label="Tiempo por división"><option value="0.0005">0,5 ms</option><option value="0.001">1 ms</option><option value="0.002">2 ms</option><option value="0.005">5 ms</option><option value="0.01">10 ms</option><option value="0.02">20 ms</option><option value="0.05" selected>50 ms</option><option value="0.1">100 ms</option><option value="0.2">200 ms</option></select></div><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button></div>
+        <canvas id="scope" width="470" height="156"></canvas>
+        <div id="scopeTraces" class="scope-traces" aria-label="Señales observadas"></div>
+        <div class="scope-meta"><span id="scopeWindowLabel">10 DIV · 50 ms/DIV · LOW / HIGH / Z / X</span><span id="scopeLabel">SIN SEÑAL</span></div>
+        <button class="scope-resize-handle nw" type="button" data-scope-resize="nw" aria-label="Redimensionar analizador desde la esquina superior izquierda"></button>
+        <button class="scope-resize-handle ne" type="button" data-scope-resize="ne" aria-label="Redimensionar analizador desde la esquina superior derecha"></button>
+        <button class="scope-resize-handle sw" type="button" data-scope-resize="sw" aria-label="Redimensionar analizador desde la esquina inferior izquierda"></button>
+        <button class="scope-resize-handle se" type="button" data-scope-resize="se" aria-label="Redimensionar analizador desde la esquina inferior derecha"></button>
       </div>
 
       <div id="customBoards" aria-live="polite"></div>
@@ -105,6 +106,6 @@
   </div>
 
   <script src="signal-engine.js?v=9"></script>
-  <script src="app.js?v=51"></script>
+  <script src="app.js?v=52"></script>
 </body>
 </html>
