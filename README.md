@@ -5,6 +5,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 ## Qué incluye
 - Oscilador principal con rango AUDIO de 1–1800 Hz, rango LFO de 0,01–10 Hz y duty-cycle.
 - CD4040: Reset asíncrono activo en HIGH y 10 salidas de división visibles, Q1–Q10 (`÷2` a `÷1024`).
+- CD4015: dos registros de desplazamiento independientes de 4 bits, con Data, Clock y Reset propios, encadenables como ocho etapas.
 - CD4017 stateful: 10 pasos Q0–Q9, reset asíncrono, Clock Enable/Inhibit y Carry Out.
 - CD4093: cuatro osciladores/gates simplificados con rangos AUDIO/LFO y una entrada CV por canal.
 - CD40106: seis osciladores Schmitt RC independientes con rangos AUDIO/LFO, todos con CV.
@@ -15,23 +16,26 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Gate to Trigger cuádruple: cuatro conversores independientes por flanco ascendente, con ancho ajustable entre 1 y 250 ms.
 - Monitor visual de ocho LEDs, cada uno con su entrada, activación en HIGH y selector de color rojo/verde/ámbar/azul.
 - Combinador `DIODE OR` 8→1 para unir pasos o señales lógicas sin sumar amplitudes.
+- DAC R-2R ideal de 8 bits: entradas B7–B0 y salida CV unipolar normalizada 0–1.
 - Atenuador cuádruple con cuatro rutas independientes `IN → LEVEL → OUT`, regulables entre 0 y 100 % sin mezclar las señales.
 - Buffer cuádruple 1→4: cuatro entradas independientes, cada una repetida en cuatro salidas aisladas entre sí.
 - Compuertas lógicas independientes AND, OR, NOT, NAND y XOR, sin osciladores incorporados y con entradas desconectadas en LOW virtual.
 - Mixer CV atenuante de 8 entradas y mixer de audio de 6 entradas.
+- Matrix Mixer 4×4 con 16 envíos atenuables independientes y Switch Matrix 4×4 con 16 cruces bidireccionales on/off.
 - Inicio persistente: al recargar abre el último template seleccionado; si no existe uno, carga `base`.
 - Canvas libre con protoboards repetidas como fondo decorativo; los módulos no pertenecen a una placa y pueden ubicarse en cualquier posición.
 - Barra lateral y canvas con desplazamientos independientes; recorrer la paleta o los templates no mueve el área de trabajo.
 - Scroll optimizado: cables y módulos se desplazan juntos sin reconstruir el SVG; resize y arrastre agrupan el redibujado a un frame.
-- Paleta visual de veintiuna tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier posición del canvas; un clic lo ubica automáticamente.
+- Paleta visual de veinticinco tarjetas con mini-preview: arrastrar y soltar agrega el módulo en cualquier posición del canvas; un clic lo ubica automáticamente.
 - Transporte global para pausar, continuar y reiniciar en fase cero toda la simulación sin alterar el patch.
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
 - Template inicial `base` usado como fallback de arranque y protegido como solo lectura: contiene Variable Clock, CD4040 y Audio Mixer sobre la primera protoboard decorativa.
+- Biblioteca canónica de nueve patches educativos, desde `01 · Primer pulso` hasta `Rungler`, todos protegidos como solo lectura.
 - Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, tamaño/escala del analizador y señales observadas.
-- Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; `base` obliga a guardar con otro nombre y no puede borrarse.
-- Exportación del template seleccionado a un JSON versionado e importación de uno o varios templates. Los duplicados reciben el sufijo `(importado)` y `base` nunca se sobrescribe.
-- CD4051, CD4066, CD4040, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
+- Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; cualquier default obliga a guardar con otro nombre y no puede borrarse.
+- Exportación del template seleccionado a un JSON versionado e importación de uno o varios templates. Los duplicados reciben el sufijo `(importado)` y la biblioteca canónica nunca se sobrescribe.
+- CD4051, CD4066, CD4040, CD4015, CD4017, CD4093 y CD40106 agregables con vista de chip DIP; clocks, mixers y lógica fija conservan su caja de controles.
 - Controles RC/pitch del CD4093 y CD40106 dentro de cajas completas ubicadas inmediatamente junto a sus salidas.
 - Selector común AUDIO `1–1800 Hz` / LFO `0,01–10 Hz` en Variable Clock, CD4093 y CD40106.
 - Ajuste fino de frecuencia: mantener `Shift` al arrastrar un knob o usar la rueda cambia el valor en pasos de 1 Hz en AUDIO y 0,01 Hz en LFO.
@@ -44,7 +48,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Selección con clic y borrado con doble clic, `Supr`, `Delete` o `Backspace`.
 - Borrado total del cableado del patch en una sola acción reversible con `Ctrl+Z`.
 - Estados de señal LOW, HIGH y alta impedancia `Z`, además de valores continuos para CV/audio.
-- Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040 y CD4017 accionados por flancos.
+- Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040, CD4015 y CD4017 accionados por flancos.
 - Analizador lógico redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
 - Audio Web Audio generado desde las señales digitales mediante `AudioWorklet`, con fallback de compatibilidad para navegadores antiguos.
 
@@ -54,6 +58,12 @@ El contador avanza en cada flanco descendente de `CLOCK`, como el CD4040 CMOS. `
 
 El modelo expone Q1–Q10 (`÷2` a `÷1024`) aunque el contador interno conserva los 12 bits del integrado. No se modelan el retardo ripple entre etapas, tensiones ni tiempos de propagación.
 
+## Modelo educativo del CD4015
+
+El chip contiene dos registros independientes, A y B. Cada uno tiene `DATA`, `CLOCK`, `RESET` y cuatro salidas paralelas Q1–Q4. En cada flanco ascendente, Q1 captura Data y los valores anteriores avanzan hacia Q2, Q3 y Q4. Reset es asíncrono y activo en HIGH; las seis entradas desconectadas usan pull-down virtual.
+
+Las dos mitades se capturan antes de actualizarse. Por eso pueden compartir clock y conectarse `A · Q4 → B · DATA` para formar ocho etapas sin adelantar el dato durante el mismo flanco. Una Data en `X` contamina inicialmente sólo Q1 y después se desplaza por las etapas; un Reset conocido permite limpiar el registro. No se modelan setup/hold, metaestabilidad ni tiempos de propagación.
+
 ## Modelo educativo del CD4017
 
 El contador avanza por flanco ascendente de `CLOCK INPUT`. `RESET` es activo en HIGH y devuelve inmediatamente el contador a Q0. El control rotulado `CLOCK ENABLE (LOW)` representa el pin físico `CLOCK INHIBIT`: LOW permite contar y HIGH inhibe el reloj conservando el paso actual.
@@ -61,6 +71,10 @@ El contador avanza por flanco ascendente de `CLOCK INPUT`. `RESET` es activo en 
 `CARRY OUT` completa un ciclo cada diez pulsos: permanece HIGH durante Q0–Q4 y LOW durante Q5–Q9. Las entradas `CLOCK INPUT`, `RESET` y `CLOCK ENABLE` sin cable se mantienen en LOW mediante pull-downs virtuales. Para que el laboratorio sea determinista, cada instancia comienza en Q0; en un montaje físico conviene aplicar un pulso de reset al encender y nunca dejar entradas CMOS flotantes.
 
 El modelo conserva estado y flancos lógicos, pero no simula tensiones, tiempos de propagación, setup/hold ni la posibilidad alternativa de usar el pin de inhibit como entrada de clock por flanco descendente.
+
+También se puede realimentar una salida Q hacia `RESET`, directamente o a través del CD4051. Después de cada flanco, el motor vuelve a estabilizar el reset asíncrono dentro del mismo evento lógico: seleccionar Q2 produce `clock ÷2`, Q3 produce `clock ÷3`, etc. Q1 equivale a división por uno y deja Q0 prácticamente constante; en hardware existiría un pulso muy corto determinado por el retardo de propagación, que este modelo ideal no intenta llevar al audio.
+
+Una conexión de prueba útil es llevar un mismo Clock al CD4040 y al `CLOCK INPUT` del CD4017, y conectar una división del 4040 a `CLOCK ENABLE`. Mientras esa división esté HIGH el 4017 conserva su salida activa; al volver a LOW retoma el conteo en el siguiente flanco ascendente. El motor conserva las transiciones recientes del divisor para que este comportamiento no dependa del orden en que la interfaz dibuje o consulte ambos chips.
 
 El audio y los indicadores de salida comparten una misma línea de tiempo de simulación. El 4017 interpola los flancos ocurridos entre cuadros de animación y, durante la reproducción, los LEDs se presentan compensando la latencia informada por Web Audio. Así, un paso conectado al gate de un 4093 abre ese oscilador durante el mismo paso visible.
 
@@ -78,21 +92,63 @@ Al hacer clic en una salida se la selecciona para patchear y también se la agre
 
 ## Motor de señales — Etapa 1.5
 
-El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables son aristas de red sin dirección y se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, eventos y caches permanecen en un runtime independiente.
+El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables son aristas de red sin dirección y se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, registros de desplazamiento, eventos y caches permanecen en un runtime independiente.
 
 La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X`. Los eventos se ordenan por tiempo y prioridad, y el feedback combinacional se itera hasta converger: los lazos estables conservan su resultado y los inestables muestran `X` en vez de transformarse silenciosamente en LOW.
 
-Además del cache por muestra, cada salida conserva su valor hasta el próximo cambio posible. Clocks y osciladores calculan analíticamente su siguiente flanco; contadores, gates y redes combinacionales se invalidan desde esas dependencias. Así una cadena lógica lenta no vuelve a resolverse 48.000 veces por segundo sólo porque alimenta una salida de audio. Los caminos con feedback no demostrablemente estable desactivan esta reutilización.
+Además del cache por muestra, cada salida conserva su valor hasta el próximo cambio posible. Clocks y osciladores calculan analíticamente su siguiente flanco; contadores, registros, gates y redes combinacionales se invalidan desde esas dependencias. Así una cadena lógica lenta no vuelve a resolverse 48.000 veces por segundo sólo porque alimenta una salida de audio. Si un módulo con memoria cambia dentro de un lazo, el motor invalida atómicamente las predicciones dependientes; los caminos cuyo próximo evento no puede demostrarse desactivan la reutilización.
 
 `audio-renderer.js` genera bloques sin depender del DOM. `lunetta-audio-worklet.js` ejecuta ese renderer fuera del hilo principal y recibe snapshots de patch, parámetros, pulsadores y transporte. Al iniciar, pausar, continuar o reiniciar, el runtime visual se serializa transitoriamente para que audio, LEDs y secuenciadores conserven el mismo paso. Ese runtime nunca forma parte de los templates.
 
-La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. CD4051 y CD4066 ya usan esta infraestructura; la misma base queda disponible para matrices y Rungler.
+La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. CD4051, CD4066 y Switch Matrix usan esta infraestructura; el Rungler combina el mismo motor de eventos con registros y realimentación controlada.
+
+Para los multiplexores, el valor actual recorre solamente la ruta activa; los canales aislados se conservan como posibilidades para la estimación de clocks y se reevalúan cuando cambia un control. A/B/C/Inhibit mantienen su selección hasta su próximo evento demostrado, evitando reconstruir los ocho caminos del CD4051 por cada muestra de audio.
 
 ## Modelo educativo del CD4066
 
 El módulo reúne cuatro rutas independientes `A ↔ B`, cada una gobernada por su entrada `CTRL`. Un control HIGH cierra el switch y une ambos jacks en una misma red bidireccional; un control LOW —también el estado por defecto mediante pull-down virtual— lo abre y deja ambos lados aislados en `Z` si no existe otro driver.
 
 Los canales transmiten niveles lógicos, valores continuos/CV y clocks. Si el switch cerrado une drivers incompatibles, la red entrega `X` y reporta contención. Es un modelo lúdico idealizado: todavía no representa resistencia de encendido, límites de tensión, capacitancia, fuga, distorsión ni tiempos de conmutación del integrado físico.
+
+## DAC R-2R de 8 bits
+
+Las entradas B7–B0 usan pull-down virtual; B7 es el bit más significativo y B0 el menos significativo. La salida `CV OUT` aplica `código / 255`, por lo que `00000000` entrega 0, `11111111` entrega 1 y los 254 códigos intermedios forman escalones uniformes. Una entrada en `X` vuelve desconocida la salida completa.
+
+Es un DAC ideal para modular CV dentro del laboratorio: no modela resistencias, impedancia de salida, carga, glitches de conmutación ni tolerancias de una red R-2R física.
+
+## Matrix Mixer y Switch Matrix 4×4
+
+El Matrix Mixer tiene cuatro inputs, cuatro outputs y una perilla en cada uno de sus 16 cruces. Cada columna es una mezcla atenuada independiente: una misma entrada puede enviarse en distintas proporciones a varias salidas. Para CV trabaja en 0–1; al entrar a un Audio Mixer mantiene la señal centrada en bipolar para no introducir offset artificial. Un cruce en 0 % queda fuera del cálculo y aísla incluso una entrada `X`.
+
+La Switch Matrix no suma señales. Sus cuatro filas y cuatro columnas son jacks I/O, y cada botón cierra o abre una unión bidireccional entre una fila y una columna. Puede rutear clocks, lógica o CV en ambos sentidos; varios cruces cerrados forman una sola red y drivers incompatibles producen `X`. Es una matriz ideal sin resistencia de contacto ni tiempo de conmutación.
+
+## Biblioteca de templates educativos
+
+Además de `base`, el laboratorio incluye nueve patches ordenados de menor a mayor complejidad:
+
+1. `01 · Primer pulso`: clock LFO, HIGH/LOW fijos y monitor LED.
+2. `02 · Divisiones binarias`: Clock → CD4040, ocho LEDs y mezcla audible de divisiones.
+3. `03 · Secuenciador de gates`: CD4017, selección de pasos con toggles, DIODE OR, recorte AND y voz 4093.
+4. `04 · Selector CD4051`: tres bits del 4040 recorren distintas fuentes del 40106 mediante el multiplexor bilateral.
+5. `05 · Matriz de ritmos`: Switch Matrix permutable, Matrix Mixer de CV y cuatro voces moduladas.
+6. `melodias 5ta y ritmitos`: reset variable del CD4017 mediante CD4051, divisiones del CD4040 y dos voces disparadas del 4093.
+7. `sabroso`: combinaciones XOR e invertidas de las divisiones del CD4040 disparan tres voces del 4093, una de ellas automodulada.
+8. `ByteBeat`: un CD4040 funciona como contador `t`; ocho expresiones booleanas forman un byte visible en LEDs y audible mediante el DAC R-2R.
+9. `Rungler`: registro CD4015, XOR, DAC escalonado y feedback CV entre dos osciladores.
+
+Todos son canónicos y de solo lectura. Se pueden cargar, modificar temporalmente y exportar, pero `GUARDAR CAMBIOS` y `ELIMINAR` quedan bloqueados. Para conservar una variación hay que escribir un nombre propio y usar `GUARDAR COMO`; los nombres de la biblioteca quedan reservados.
+
+## Template ByteBeat
+
+`ByteBeat` usa el CD4040 como contador temporal de diez bits y construye el byte de salida con `B7=Q8 XOR Q10`, `B6=Q7 XOR Q9`, `B5=Q6 AND Q8`, `B4=Q5 XOR Q7`, `B3=Q4 OR Q9`, `B2=Q3 XOR Q6`, `B1=Q2 AND NOT Q8` y `B0=Q1 XOR Q5`. Los ocho resultados alimentan simultáneamente el DAC R-2R y el monitor LED; el DAC convierte el código 0–255 a una señal escalonada que el Audio Mixer centra en bipolar.
+
+Es un bytebeat lógico adaptado a las piezas disponibles, no una implementación literal de las fórmulas aritméticas habituales: el laboratorio todavía no tiene multiplicadores, sumadores ni shifts programables y su clock máximo es 1800 Hz. Aun así conserva la idea esencial de convertir el contador `t` mediante operaciones bit a bit en audio digital crudo. Cambiar el clock o recablear cualquiera de las ocho expresiones genera otras familias de patrones.
+
+## Template Rungler
+
+`Rungler` usa dos osciladores del CD40106: uno clockea ambas mitades del CD4015 y el otro entra a un XOR junto con el último bit del registro. El XOR realimenta Data A, Q4 A alimenta Data B y tres bits altos forman un CV escalonado mediante el DAC R-2R. Dos copias atenuadas de ese CV modulan los dos osciladores, cerrando el lazo; un buffer evita depender de fan-out implícito y ocho LEDs muestran el registro completo.
+
+El patch está pensado como punto de partida educativo, no como reproducción eléctrica exacta del circuito de Rob Hordijk. Para experimentar sin alterar el original, cargarlo, modificarlo y derivarlo con `GUARDAR COMO`.
 
 ## Buffer cuádruple 1→4
 
@@ -118,7 +174,7 @@ El monitor LED presenta ocho entradas lógicas con pull-down virtual. Cada HIGH 
 
 - `PAUSAR SIM` congela el tiempo lógico, los contadores, los LEDs y el analizador. Si el audio está activo, la salida queda en silencio durante la pausa.
 - `CONTINUAR` retoma exactamente desde el instante congelado, sin saltos de fase.
-- `REINICIAR SIM` lleva clocks, osciladores y contadores a tiempo cero. Conserva módulos, controles y cables, y conserva también el estado pausado/activo.
+- `REINICIAR SIM` lleva clocks, osciladores, registros y contadores a tiempo cero. Conserva módulos, controles y cables, y conserva también el estado pausado/activo.
 - `REINICIAR LAB` además elimina módulos y cables, deja el canvas libre vacío y sincroniza la simulación en fase cero.
 
 ## Ejecutar

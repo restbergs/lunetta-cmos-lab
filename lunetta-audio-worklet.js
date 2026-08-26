@@ -1,4 +1,4 @@
-import './signal-engine.js';
+import './signal-engine.js?v=9';
 import './audio-renderer.js';
 
 const {AudioRenderer}=globalThis.LunettaAudioRenderer;

@@ -58,7 +58,7 @@ Todos los módulos se renderizan como hermanos en `.module-layer`. Por eso puede
 
 El shell ocupa exactamente el viewport y bloquea el scroll del documento. `.sidebar` y `.workspace` son las dos únicas regiones desplazables: cada una usa su propio `overflow` y `overscroll-behavior`, de modo que recorrer la paleta y los templates no cambia la posición del canvas ni viceversa.
 
-Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera veintiuna tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
+Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera veinticinco tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
 
 - Arrastrar una tarjeta sobre el canvas resalta el área y la agrega en la posición de drop.
 - Hacer clic en una tarjeta la agrega en la siguiente posición automática disponible.
@@ -72,11 +72,12 @@ Los módulos con forma de chip DIP son:
 - CD4051;
 - CD4066;
 - CD4040;
+- CD4015;
 - CD4017;
 - CD4093;
 - CD40106.
 
-Fixed Logic, el módulo de botones, Gate to Trigger, el monitor LED, DIODE OR, el atenuador cuádruple, el buffer cuádruple 1→4, las compuertas lógicas independientes, Variable Clock, CV Mixer y Audio Mixer conservan vista de caja. Los controles RC del 4093 y 40106 son parte visual del mismo módulo y se ubican inmediatamente junto a sus salidas.
+Fixed Logic, el módulo de botones, Gate to Trigger, el monitor LED, DIODE OR, DAC R-2R, el atenuador cuádruple, el buffer cuádruple 1→4, las compuertas lógicas independientes, Variable Clock, CV Mixer, Matrix Mixer, Switch Matrix y Audio Mixer conservan vista de caja. Los controles RC del 4093 y 40106 son parte visual del mismo módulo y se ubican inmediatamente junto a sus salidas.
 
 Las cajas RC del 4093 y 40106 tienen botones `OCULTAR` / `MOSTRAR`. El plegado sólo afecta la presentación: el chip, los jacks, los parámetros y la simulación permanecen activos. `oscPanelCollapsed` vive en el propio módulo, por lo que entra en historial y templates.
 
@@ -92,9 +93,17 @@ Los cables continúan serializados como pares en `state.userCables`, pero ambos 
 
 `SignalEngine.connectionsFor()` consulta vecinos directos desde cualquiera de los extremos. `frequency()` recorre drivers de la red activa para metadatos, mientras `transitionFrequency()` atraviesa también puentes potencialmente cerrables. Los contadores usan esta segunda cota al interpolar el clock: aunque un 4066 esté abierto al final del intervalo, el motor sigue muestreando con resolución suficiente para detectar los flancos que cruzaron mientras estuvo cerrado.
 
-El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4017, estados monoestables de Gate to Trigger, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y el CD4017 con ascendentes.
+El runtime vive exclusivamente en `SignalEngine.runtime`, separado del patch: fases de osciladores, estados del 4040/4015/4017, estados monoestables de Gate to Trigger, pulsadores momentáneos, caches y colas de eventos. Un cambio de frecuencia, rango o CV conserva fase. El CD4040 avanza con flancos descendentes y CD4015/CD4017 con ascendentes.
 
 `eventValueCache` agrega intervalos `[from, until)` por contexto. `_nextPortChange()` recorre dependencias y calcula el próximo instante que puede invalidar una salida: flanco analítico de clock/oscilador, cambio de una entrada, vencimiento monoestable o control de un puente bilateral. Durante ese intervalo `signal()` y `_localDrive()` reutilizan el valor. Si el recorrido encuentra un lazo combinacional que no atraviesa una frontera stateful, devuelve el instante actual y desactiva esta optimización para conservar la resolución iterativa de feedback.
+
+`_nextNetworkChange()` recorre drivers de la componente actualmente alcanzable y agrega una sola vez los controles de sus puentes adyacentes. No expande todos los canales potenciales de un CD4051 para calcular el próximo valor: el cambio de A/B/C/Inhibit ya marca cuándo debe reconstruirse la ruta. La exploración potencial se mantiene en `transitionFrequency()` y como fallback ante un control `X/Z`, por lo que un clock que podría atravesar un switch no pierde flancos.
+
+`bridgeControlCache` conserva por contexto la selección conocida del CD4051 hasta el próximo evento de sus cuatro controles. Sólo se habilita con fuentes directas de estado/tiempo conocidas; redes combinacionales o conmutadas conservan el camino iterativo. Cada entrada guarda sus dependencias directas, de modo que un cambio del 4017 no invalida un selector controlado por otro chip, pero un cambio del 4040 que maneja A/B/C sí lo hace. `eventPredictionDepth` evita que calcular el próximo cambio intente volver a cachear una salida mientras está inspeccionando los controles de esa misma red.
+
+`runtimeRevision`, `solveDepth` y `cacheSuppressed` protegen los lazos con memoria: si un 4040, 4015, 4017 o Gate to Trigger cambia durante una resolución raíz, `_invalidateRuntimeCaches()` borra las predicciones del contexto y evita repoblarlas con valores calculados antes de ese evento. La siguiente consulta vuelve a cachear desde el nuevo estado estable. Este mecanismo es necesario cuando una salida del registro modifica por CV la frecuencia del mismo clock que lo desplaza.
+
+El CD4040 conserva además un historial acotado de sus cambios de `count`/`unknown`. Si un consumidor stateful interpola un flanco anterior después de que la UI ya evaluó el divisor en un instante posterior, `_counter4040State()` devuelve una vista histórica sin rebobinar ni mutar el runtime actual. Esto mantiene correcto, entre otros casos, `4040 Q → 4017 Clock Enable` aunque el orden visual consulte primero al divisor. `syncRuntime()`, `exportRuntime()` e `importRuntime()` vacían u omiten ese historial auxiliar, por lo que nunca forma parte del patch, los templates ni los mensajes al AudioWorklet.
 
 `performanceSnapshot()` expone contadores de solves, evaluaciones locales y hits para regresiones. `exportRuntime(context)` / `importRuntime(snapshot, context)` convierten temporalmente Maps y Sets stateful en datos clonables; sirven para transferir sincronía al Worklet, pero nunca se guardan dentro de templates.
 
@@ -141,6 +150,12 @@ El módulo `diodeOr` declara `in1`–`in8` con pull-down y la salida lógica `ou
 
 La salida conserva los clocks y su frecuencia estimada es la suma acotada de las frecuencias de entrada. `outputDependsOn()` incluye las ocho entradas para que la detección de feedback pueda atravesar el módulo.
 
+### DAC R-2R de 8 bits
+
+`r2rDac` declara entradas lógicas `b0`–`b7` con pull-down y una salida continua `out`. B7 es MSB y B0 LSB. `_localDrive()` forma el código binario y entrega `code / 255`; recorre exactamente los 256 códigos y propaga `X` si cualquier bit resulta desconocido. La salida libre es 0 por los pulls.
+
+Es una transferencia ideal unipolar pensada para CV. No simula la impedancia ni los glitches, tolerancias, carga o cuantización eléctrica de una red R-2R real.
+
 ### Atenuador cuádruple
 
 El módulo `attenuator` contiene cuatro rutas independientes. Cada canal tiene una entrada `in1`–`in4`, una perilla `gain1`–`gain4` y su salida correspondiente `out1`–`out4`.
@@ -182,6 +197,19 @@ AND, OR, NAND y XOR tienen entradas `a`, `b` y salida `out`. NOT tiene entrada `
 
 `clock` y `reset` sin cable usan LOW virtual. Cada salida representa un bit del contador y divide por `2^n`. El contador comienza en cero y avanza con flancos descendentes reales de su entrada. Reset HIGH pone inmediatamente todos los bits en LOW y evita el conteo mientras permanezca activo. No modela el retardo ripple entre etapas ni expone los otros dos taps físicos del chip.
 
+### CD4015
+
+El módulo contiene dos registros independientes A y B. Cada mitad declara:
+
+- `dataA` / `dataB`;
+- `clockA` / `clockB`;
+- `resetA` / `resetB`, asíncrono y activo en HIGH;
+- `qA1`–`qA4` / `qB1`–`qB4`.
+
+Las seis entradas usan pull-down virtual. En cada flanco ascendente, Q1 captura Data y cada etapa desplaza su valor anterior hacia la siguiente. El runtime guarda ambos grupos como cadenas de cuatro bits, lo que permite desplazar `X` por etapas en lugar de contaminar todo el chip. Las dos mitades capturan clocks, resets y datos antes de aplicar sus actualizaciones; así `qA4 → dataB` con ambos clocks unidos forma correctamente un registro de ocho etapas.
+
+`SignalEngine.runtime.shift4015` se separa por contexto y participa de reset, sincronización y exportación/importación transitoria hacia AudioWorklet. Un cambio de cable conserva los bits pero vuelve a inicializar la detección de flanco. No se modelan setup/hold, metaestabilidad ni propagación física.
+
 ### CD4017
 
 - `clock`: Clock Input;
@@ -191,6 +219,8 @@ AND, OR, NAND y XOR tienen entradas `a`, `b` y salida `out`. NOT tiene entrada `
 - `carryOut`.
 
 Las tres entradas sin cable usan LOW virtual. El contador comienza en Q0, avanza sólo en flancos ascendentes y vuelve a Q0 inmediatamente con Reset HIGH. Carry Out es HIGH en Q0–Q4 y LOW en Q5–Q9, por lo que divide el clock por diez.
+
+Después de aplicar un flanco, `_counter4017State()` vuelve a muestrear Reset con los nuevos Q y sin reutilizar drives anteriores. Esto modela el reset asíncrono realimentado —por ejemplo `Q1…Q8 → CD4051 → Reset`— como un microevento de propagación ideal: si la Q seleccionada activa Reset, el estado se estabiliza en Q0 dentro del mismo instante lógico. `runtimeSettleDepth` impide publicar en caches el estado transitorio.
 
 Los runtimes se separan por contexto (`visual`, `audio`, `analyzer`) para que una evaluación no consuma los flancos de otra. Al alinear audio o iniciar una captura se copia el estado visual al contexto correspondiente.
 
@@ -265,6 +295,18 @@ salida = clamp(sum / max(1, ΣgananciasConectadas), 0, 1)
 
 Cada canal no es un paso independiente: todos se mezclan en la misma salida.
 
+### Matrix Mixer 4×4
+
+`matrixMixer` declara `in1`–`in4`, `out1`–`out4` y 16 parámetros `gainIO`, donde el primer índice es la entrada y el segundo la salida. Cada output suma únicamente los cruces cuyo nivel sea mayor que cero y normaliza por `max(1, sumaDeGanancias)` antes de limitar a 0–1. Un cruce al 0 % aísla también una entrada en `X` y no participa en `_nextPortChange()` ni `_frequency()`.
+
+`_matrixMixBipolar()` conserva amplitud centrada cuando una salida alimenta al Audio Mixer. De ese modo una atenuación no convierte por error el silencio bipolar en una tensión DC positiva. El mixer admite feedback pasivo; la iteración normal del motor determina si converge o entrega `X`.
+
+### Switch Matrix 4×4
+
+`switchMatrix` declara `row1`–`row4` y `col1`–`col4` como jacks `io`. Sus 16 parámetros booleanos `cellRC` generan puentes internos mediante `_addParameterBridge()`: un cruce activo une bidireccionalmente la fila y la columna, y uno libre las mantiene aisladas. No mezcla ni atenúa.
+
+`_bridgeState()` lee los parámetros en vivo, por lo que accionar una celda no recompila la topología. La UI usa `bindSwitchMatrixCell()` para historial, persistencia, invalidación visual y actualización compacta del AudioWorklet. Varios cruces activos fusionan redes; drivers incompatibles producen `X`.
+
 ### Audio Mixer
 
 Tiene seis entradas y seis niveles. Convierte señales lógicas 0–1 a bipolares −1…1, suma los canales y aplica saturación suave con `tanh`. Una salida de otro Audio Mixer ya se considera bipolar.
@@ -274,14 +316,14 @@ Tiene seis entradas y seis niveles. Convierte señales lógicas 0–1 a bipolare
 La base arquitectónica ya está implementada:
 
 1. `UnionFind` compila los cables en redes físicas indexadas.
-2. Los puertos declarativos soportan `input`, `output` e `io`; CD4051 y CD4066 usan puentes bidireccionales internos sobre la misma resolución de redes.
+2. Los puertos declarativos soportan `input`, `output` e `io`; CD4051, CD4066 y Switch Matrix usan puentes bidireccionales internos sobre la misma resolución de redes.
 3. La resolución de red aplica `Z`, pulls débiles, múltiples drivers compatibles y contención `X`.
 4. `EventQueue` ordena eventos por tiempo, prioridad e inserción. Reset tiene prioridad sobre flancos de clock simultáneos.
 5. Los lazos combinacionales se iteran hasta converger. Un lazo estable informa `stable-feedback`; uno sin solución estable entrega `X` e informa `unstable`.
 6. El runtime no se serializa con módulos/templates y se sincroniza por contextos `visual`, `audio` y `analyzer`.
 7. Hay cache exacto por contexto/instante/puerto y cache por intervalos válidos hasta el próximo evento. La inferencia de frecuencia continúa siendo metadato auxiliar para muestrear flancos, no un valor lógico.
 
-La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. CD4051 y CD4066 están construidos sobre estos puentes de red y pueden conmutar clocks sin perder flancos. La siguiente capa puede construir matrices y Rungler sobre la misma infraestructura.
+La representación visual de jacks `io` y el gesto de patch bidireccional forman la Etapa 2.0: se muestran en violeta, pueden ser origen o destino y marcan `LOW`, `HIGH`, `Z` o `X`. CD4051, CD4066 y Switch Matrix están construidos sobre estos puentes de red y pueden conmutar clocks sin perder flancos. CD4015, DAC y el template Rungler completan la primera capa musical sobre esa infraestructura.
 
 ## Transporte global
 
@@ -293,14 +335,14 @@ La fuente de tiempo canónica es `simulationTime()`.
 
 ### Continuar
 
-`continueSimulation()` reconstruye `simulationEpoch` para retomar exactamente desde el tiempo congelado. Luego alinea la línea temporal de audio y sincroniza los runtimes de osciladores y contadores.
+`continueSimulation()` reconstruye `simulationEpoch` para retomar exactamente desde el tiempo congelado. Luego alinea la línea temporal de audio y sincroniza los runtimes de osciladores, registros y contadores.
 
 ### Reiniciar simulación
 
 `resetSimulation()`:
 
 - lleva el tiempo canónico a cero;
-- reinicia los runtimes de osciladores, CD4040 y CD4017;
+- reinicia los runtimes de osciladores, CD4040, CD4015 y CD4017;
 - vacía caches de muestras y cuadros visuales diferidos;
 - realinea el audio;
 - conserva módulos, cables, controles y el estado pausado/activo.
@@ -374,11 +416,24 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 
 `normalizedCanvasModules()` admite el formato anterior con `boards` / `boardId`: suma un offset vertical por placa, elimina `boardId` y restaura cada módulo en el canvas global. Los nuevos guardados ya no serializan placas. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
 
-`ensureDefaultTemplates()` garantiza una única copia canónica de `base`. Coloca Variable Clock (`u1`), CD4040 (`u2`) y Audio Mixer (`u3`) sobre la primera protoboard decorativa, sin cables. Es el único template de solo lectura: puede cargarse y modificarse temporalmente en el canvas, pero no puede sobrescribirse, guardarse con el nombre `base` —sin importar mayúsculas— ni eliminarse. Para conservar cambios hay que usar `GUARDAR COMO` con otro nombre.
+`defaultTemplates()` construye una biblioteca canónica formada por `base`, ocho patches didácticos y `Rungler`. `ensureDefaultTemplates()` elimina de `localStorage` cualquier copia homónima —comparando sin distinguir mayúsculas—, vuelve a insertar las versiones del código en su orden pedagógico y conserva después todos los templates propios:
+
+1. `base`: Variable Clock, CD4040 y Audio Mixer sin cables.
+2. `01 · Primer pulso`: LFO, Fixed Logic y LEDs para distinguir pulso, HIGH y LOW.
+3. `02 · Divisiones binarias`: CD4040 visible en ocho LEDs y tres divisiones en Audio Mixer.
+4. `03 · Secuenciador de gates`: CD4017, Buttons en modo SEÑAL/TOGGLE, DIODE OR, AND y gate del 4093.
+5. `04 · Selector CD4051`: Q1–Q3 seleccionan ocho canales; seis osciladores, un pulso lento y un canal `Z` muestran el multiplexado.
+6. `05 · Matriz de ritmos`: cuatro divisiones atraviesan una Switch Matrix permutada, se combinan en Matrix Mixer y modulan cuatro osciladores.
+7. `melodias 5ta y ritmitos`: Variable Clock y CD4040 seleccionan mediante CD4051 qué paso reinicia el CD4017; Gate to Trigger, NOT y dos gates del 4093 forman las voces rítmicas.
+8. `sabroso`: Q1/Q3 pasan por XOR, Q2 se invierte y Q4 actúa directamente; esas ramas disparan tres gates del 4093 y OSC B automodula CV A.
+9. `ByteBeat`: Clock a 1800 Hz y CD4040 generan `t`; cinco XOR, dos AND, un OR y un NOT construyen ocho bits que alimentan LEDs y DAC R-2R antes del Audio Mixer.
+10. `Rungler`: CD40106, XOR, CD4015 encadenado A→B, DAC, buffer, atenuador, LEDs, Audio Mixer y feedback CV.
+
+`canonicalTemplateNames` reserva esos diez nombres. `isDefaultTemplate()` protege la biblioteca completa: se puede cargar, observar, modificar temporalmente y exportar, pero no sobrescribir con `GUARDAR CAMBIOS`, eliminar ni reutilizar su nombre en `GUARDAR COMO`. Para conservar una derivación hay que elegir un nombre propio. Esta reconstrucción canónica también actualiza automáticamente ejemplos antiguos cuando cambia su implementación.
 
 La clave `lunetta-selected-template-v1` guarda solamente el nombre elegido en el selector; nunca duplica su patch. Cambiar el selector actualiza esa clave aunque todavía no se pulse `CARGAR`, de modo que un reload abre esa selección. `GUARDAR CAMBIOS` sobrescribe directamente el template indicado como `ACTUAL`, sin pedir otro nombre. `GUARDAR COMO` usa el campo de nombre, crea otro registro —o confirma antes de reemplazar uno homónimo— y lo convierte en actual. Ambos actualizan la selección persistida.
 
-La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible aunque crezca la cantidad de módulos. En `base`, la etiqueta muestra `SOLO LECTURA` y los botones de sobrescritura y eliminación quedan deshabilitados. Para los demás templates, el borrado requiere dos clics sobre el mismo nombre: el primero arma `CONFIRMAR BORRADO` y el segundo elimina definitivamente el registro de `localStorage`. Si era el template actual, el patch permanece abierto como estado sin guardar y la selección persistida pasa a `base` para el próximo reload.
+La sección `MIS TEMPLATES` aparece antes de la paleta para mantenerla accesible aunque crezca la cantidad de módulos. En cualquier default, la etiqueta muestra `SOLO LECTURA` y los botones de sobrescritura y eliminación quedan deshabilitados. Para los templates propios, el borrado requiere dos clics sobre el mismo nombre: el primero arma `CONFIRMAR BORRADO` y el segundo elimina definitivamente el registro de `localStorage`. Si era el template actual, el patch permanece abierto como estado sin guardar y la selección persistida pasa a `base` para el próximo reload.
 
 ### Exportación e importación JSON
 
@@ -417,6 +472,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - Gate to Trigger cuádruple con detección de flanco, ancho 1–250 ms e independencia por canal;
 - monitor visual de ocho LEDs y sus cuatro colores;
 - combinador DIODE OR 8→1, clocks y propagación de `X`;
+- conversión exhaustiva de los 256 códigos del DAC R-2R, pulls, `X` y comparación cache/fresh;
 - cuatro atenuadores independientes;
 - cuatro buffers independientes con cuatro copias aisladas por entrada;
 - compuertas independientes AND, OR, NOT, NAND y XOR;
@@ -431,7 +487,14 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - cache de señales lentas hasta su siguiente evento, con una regresión de 48.000 muestras para `4017 → botones → DIODE OR → AND → gate 4093`;
 - comparación diferencial muestra a muestra entre cache habilitado/deshabilitado para gate, Gate to Trigger, CV rápido, CD4051 y CD4066 con controles variables;
 - divisiones, Reset HIGH, pull-down virtual y conteo por flanco descendente del CD4040;
+- doble registro, flancos ascendentes, Reset HIGH, `X` por etapas, cascada A→B y cache por eventos del CD4015;
+- patch `melodias 5ta y ritmitos`, con sus ocho rutas de reset seleccionable y dos ramas Gate to Trigger;
+- patch `sabroso`, con sus combinaciones XOR/NOT, tres gates y automodulación OSC B → CV A;
+- patch `ByteBeat`, sus ocho expresiones booleanas, las 35 conexiones y una paleta amplia de códigos DAC durante el ciclo de diez bits;
+- patch Rungler completo, feedback CV stateful, niveles escalonados y equivalencia entre cache y evaluación fresca;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
+- regresión exacta `Clock → 4040 Q2 → 4017 Clock Enable`, con inhibición HIGH y reanudación LOW independiente del orden de evaluación;
+- regresión de 48.000 muestras `4040 A/B/C → 4051 → Reset 4017` a 1725 Hz, con división seleccionable, reset en el mismo evento y controles cacheados por dependencia;
 - regresión `Clock → 4040 → 4017 Q → gate 4093`, independiente del orden visual;
 - gate y CV del CD4093;
 - seis canales y CV del CD40106;
@@ -440,6 +503,8 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - salida HIGH del 4093 cuando su gate está cerrado;
 - continuidad de fase al cambiar la frecuencia de un oscilador;
 - suma del CV Mixer;
+- 16 envíos independientes, audio bipolar y feedback pasivo del Matrix Mixer 4×4;
+- 16 cruces bidireccionales, aislamiento `Z`, clocks y contención `X` del Switch Matrix 4×4;
 - mezcla bipolar del Audio Mixer;
 - renderizado de bloques de audio independiente del DOM, pausa explícita y actualización de parámetros;
 - carga de AudioWorklet, mensajes de sincronización y fallback ScriptProcessor;
@@ -457,7 +522,7 @@ Después de cambios en UI:
 
 1. Confirmar que un primer arranque carga `base` con Clock + CD4040 + Audio Mixer, y que `REINICIAR LAB` deja el canvas sin módulos.
 2. Confirmar que se repitan al menos seis protoboards decorativas, sin controles de selección o eliminación.
-3. Comprobar que la paleta muestra veintiuna tarjetas; agregar módulos con clic y arrastrarlos libremente incluso entre dos fondos de protoboard.
+3. Comprobar que la paleta muestra veinticinco tarjetas; agregar módulos con clic y arrastrarlos libremente incluso entre dos fondos de protoboard.
 4. Verificar encabezados angostos, coloreados y consistentes.
 5. Verificar que las cajas RC queden junto a las salidas del 4093/40106.
 6. Llevar clocks y osciladores a 1 Hz y 1800 Hz; activar LFO y comprobar 0,01 Hz y 10 Hz.
@@ -467,7 +532,7 @@ Después de cambios en UI:
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div y redimensionar el panel desde la esquina.
-13. Confirmar que `base` muestra `SOLO LECTURA`, no permite sobrescribir ni borrar y rechaza `base` como nombre en `GUARDAR COMO`. Crear otro template, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
+13. Confirmar que `base`, los cinco ejemplos numerados, `melodias 5ta y ritmitos`, `sabroso`, `ByteBeat` y `Rungler` muestran `SOLO LECTURA`, no permiten sobrescribir ni borrar y rechazan sus nombres en `GUARDAR COMO`. Derivar uno con otro nombre, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
 16. Agregar un Buffer 4×4; conectar lógica, clock y CV a canales distintos, y comprobar sus cuatro copias sin interferencia entre ramas.
@@ -476,8 +541,13 @@ Después de cambios en UI:
 19. Agregar Gate to Trigger; conectar un gate largo a `GATE 1`, observar `TRIG 1` en un LED y confirmar que WIDTH acorte o alargue el pulso sin sostenerlo durante todo el gate.
 20. Agregar 8 LEDS; conectar LOW, HIGH y un clock a entradas distintas, cambiar los cuatro colores y verificar que no exponga outputs.
 21. Agregar DIODE OR; reunir varias salidas Q del 4017, confirmar que cualquiera active OR OUT y observar esa combinación en un LED.
-22. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
-23. Revisar errores de consola.
+22. Agregar un CD4015; compartir el clock entre A/B, conectar Q4 A → Data B y verificar el desplazamiento de ocho etapas y Reset independiente.
+23. Agregar un DAC R-2R; conectar HIGH a B7 y B0, confirmar un CV aproximado de 0,506 y observar escalones al clockear los bits.
+24. Agregar Matrix Mixer; rutear una entrada a dos outputs con niveles distintos y confirmar que otra columna permanezca independiente.
+25. Agregar Switch Matrix; cerrar un cruce, pasar un clock fila↔columna, abrirlo y confirmar `Z`; cerrar varios cruces y comprobar que forman la misma red.
+26. Recorrer en orden los nueve ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `ByteBeat`, observar los ocho bits, la salida escalonada y el cambio de patrón al recablear una expresión; en `Rungler`, observar los ocho LEDs, varios niveles del DAC, modulación no periódica y audio. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
+27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
+28. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 

@@ -11,6 +11,7 @@ const patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight']
 const undoStack=[];
 const templateStorageKey='lunetta-custom-templates-v6';
 const selectedTemplateStorageKey='lunetta-selected-template-v1';
+const canonicalTemplateNames=['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','ByteBeat','Rungler'];
 const moduleCatalog={
   '4051':{label:'CD4051 · MUX/DEMUX 8:1',shortLabel:'4051',defaults:{}},
   '4066':{label:'CD4066 · QUAD BILATERAL SWITCH',shortLabel:'4066',defaults:{}},
@@ -19,6 +20,7 @@ const moduleCatalog={
   gateTrigger:{label:'4× GATE TO TRIGGER',shortLabel:'GATE → TRIG',defaults:{pulse1:20,pulse2:20,pulse3:20,pulse4:20}},
   leds:{label:'8 LED MONITOR',shortLabel:'8 LEDS',defaults:{color:'red'}},
   diodeOr:{label:'8× DIODE OR',shortLabel:'DIODE OR',defaults:{}},
+  r2rDac:{label:'8-BIT R-2R DAC',shortLabel:'R-2R DAC',defaults:{}},
   attenuator:{label:'4× ATTENUATOR · IN/OUT',shortLabel:'4 ATTEN',defaults:{gain1:1,gain2:1,gain3:1,gain4:1}},
   buffer:{label:'4× BUFFER · 1→4',shortLabel:'4 BUFFER',defaults:{}},
   and:{label:'AND · LOGIC GATE',shortLabel:'AND',defaults:{}},
@@ -28,10 +30,13 @@ const moduleCatalog={
   xor:{label:'XOR · LOGIC GATE',shortLabel:'XOR',defaults:{}},
   clock:{label:'VARIABLE CLOCK',shortLabel:'CLOCK',defaults:{freq:120,shape:.5,lfoMode:false}},
   '4040':{label:'CD4040 · DIVIDER',shortLabel:'4040',defaults:{}},
+  '4015':{label:'CD4015 · DUAL 4-BIT SHIFT REGISTER',shortLabel:'4015',defaults:{}},
   '4017':{label:'CD4017 · 10 STEPS',shortLabel:'4017',defaults:{}},
   '4093':{label:'CD4093 · 4× RC',shortLabel:'4093 + RC',defaults:{oscA:83,oscB:47,oscC:173,oscD:61,lfoMode:false}},
   '40106':{label:'CD40106 · 6× RC',shortLabel:'40106 + RC',defaults:{osc1:31,osc2:53,osc3:89,osc4:137,osc5:211,osc6:347,lfoMode:false}},
   cvMixer:{label:'CV MIXER · 8 CH',shortLabel:'CV MIX',defaults:{gain1:.8,gain2:.68,gain3:.58,gain4:.49,gain5:.40,gain6:.32,gain7:.24,gain8:.18}},
+  matrixMixer:{label:'MATRIX MIXER · 4×4',shortLabel:'MATRIX MIX',defaults:Object.fromEntries(Array.from({length:4},(_,input)=>Array.from({length:4},(_,output)=>[`gain${input+1}${output+1}`,0])).flat())},
+  switchMatrix:{label:'SWITCH MATRIX · 4×4',shortLabel:'SWITCH MATRIX',defaults:Object.fromEntries(Array.from({length:4},(_,row)=>Array.from({length:4},(_,column)=>[`cell${row+1}${column+1}`,false])).flat())},
   audioMixer:{label:'AUDIO MIXER · 6 CH',shortLabel:'AUDIO MIX',defaults:{gain1:.8,gain2:.68,gain3:.56,gain4:.44,gain5:.34,gain6:.26}}
 };
 const modulePaletteMeta={
@@ -42,6 +47,7 @@ const modulePaletteMeta={
   gateTrigger:{code:'GATE → TRIG',detail:'4× WIDTH',kind:'box',tone:'trigger'},
   leds:{code:'8 LEDS',detail:'HIGH MONITOR',kind:'box',tone:'led'},
   diodeOr:{code:'DIODE OR',detail:'8 → 1',kind:'box',tone:'diode'},
+  r2rDac:{code:'R-2R DAC',detail:'8-BIT → CV',kind:'box',tone:'dac'},
   attenuator:{code:'4× ATTEN',detail:'IN · LEVEL · OUT',kind:'box',tone:'violet'},
   buffer:{code:'4× BUFFER',detail:'4 × (1→4)',kind:'box',tone:'navy'},
   and:{code:'AND',detail:'A · B',kind:'box',tone:'blue'},
@@ -51,10 +57,13 @@ const modulePaletteMeta={
   xor:{code:'XOR',detail:'A ⊕ B',kind:'box',tone:'cyan'},
   clock:{code:'CLOCK',detail:'VARIABLE',kind:'box',tone:'cyan'},
   '4040':{code:'CD4040',detail:'DIVIDER',kind:'chip',tone:'gray'},
+  '4015':{code:'CD4015',detail:'DUAL 4-BIT',kind:'chip',tone:'indigo'},
   '4017':{code:'CD4017',detail:'10 STEPS',kind:'chip',tone:'olive'},
   '4093':{code:'CD4093',detail:'4× OSC',kind:'chip',tone:'burgundy'},
   '40106':{code:'CD40106',detail:'6× OSC',kind:'chip',tone:'teal'},
   cvMixer:{code:'CV MIX',detail:'8 CHANNELS',kind:'box',tone:'blue'},
+  matrixMixer:{code:'MATRIX',detail:'MIXER 4×4',kind:'box',tone:'matrix'},
+  switchMatrix:{code:'SWITCH',detail:'MATRIX 4×4',kind:'box',tone:'switchmatrix'},
   audioMixer:{code:'AUDIO',detail:'6 CH MIX',kind:'box',tone:'orange'}
 };
 const initialBuilder={modules:[],nextModule:1};
@@ -76,6 +85,176 @@ function defaultBaseTemplate(){
     }
   };
 }
+function canonicalPatchTemplate(name,modules,userCables,scopeTargets,controls={}){
+  const numericIds=modules.map(module=>Number(String(module.id).replace(/^u/,''))||0),normalizedTargets=[...new Set(scopeTargets)].slice(-6);
+  return {version:6,name,updatedAt:'2026-08-25T00:00:00.000Z',scopeTarget:normalizedTargets.at(-1)||'silence',scopeTargets:normalizedTargets,userCables,controls:{masterLevel:.5,scopeTimeDiv:.05,scopeWidth:560,scopeHeight:260,...controls},builder:{modules,nextModule:Math.max(0,...numericIds)+1}};
+}
+function defaultLearningTemplates(){
+  const firstPulse=canonicalPatchTemplate('01 · Primer pulso',[
+    {id:'u1',type:'clock',x:45,y:75,params:{...moduleDefaults('clock'),freq:2,shape:.2,lfoMode:true}},
+    {id:'u2',type:'logic',x:330,y:95,params:moduleDefaults('logic')},
+    {id:'u3',type:'leds',x:45,y:390,params:{...moduleDefaults('leds'),color:'green'}}
+  ],[['u1.out','u3.in1'],['u2.high','u3.in2'],['u2.low','u3.in3']],['u2.low','u2.high','u1.out'],{scopeTimeDiv:.1});
+
+  const binaryDivisions=canonicalPatchTemplate('02 · Divisiones binarias',[
+    {id:'u1',type:'clock',x:45,y:75,params:{...moduleDefaults('clock'),freq:128,shape:.5,lfoMode:false}},
+    {id:'u2',type:'4040',x:330,y:70,params:moduleDefaults('4040')},
+    {id:'u3',type:'leds',x:700,y:85,params:{...moduleDefaults('leds'),color:'amber'}},
+    {id:'u4',type:'audioMixer',x:45,y:440,params:{...moduleDefaults('audioMixer'),gain1:.5,gain2:.34,gain3:.22,gain4:0,gain5:0,gain6:0}}
+  ],[
+    ['u1.out','u2.clock'],...Array.from({length:8},(_,index)=>[`u2.q${index+1}`,`u3.in${index+1}`]),
+    ['u2.q1','u4.in1'],['u2.q3','u4.in2'],['u2.q5','u4.in3']
+  ],['u1.out','u2.q1','u2.q2','u2.q3','u2.q4','u2.q5'],{scopeTimeDiv:.01});
+
+  const gateSequencer=canonicalPatchTemplate('03 · Secuenciador de gates',[
+    {id:'u1',type:'clock',x:45,y:70,params:{...moduleDefaults('clock'),freq:5,shape:.5,lfoMode:true}},
+    {id:'u2',type:'4017',x:330,y:65,params:moduleDefaults('4017')},
+    {id:'u3',type:'buttons',x:750,y:75,params:{...moduleDefaults('buttons'),toggleMode:true,signalMode:true,toggle1:true,toggle2:false,toggle3:true,toggle4:true}},
+    {id:'u4',type:'diodeOr',x:45,y:430,params:moduleDefaults('diodeOr')},
+    {id:'u5',type:'and',x:590,y:455,params:moduleDefaults('and')},
+    {id:'u6',type:'4093',x:45,y:750,params:{...moduleDefaults('4093'),oscA:220}},
+    {id:'u7',type:'leds',x:650,y:775,params:{...moduleDefaults('leds'),color:'red'}},
+    {id:'u8',type:'audioMixer',x:45,y:1110,params:{...moduleDefaults('audioMixer'),gain1:.75,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ],[
+    ['u1.out','u2.clock'],['u1.out','u5.a'],
+    ...Array.from({length:4},(_,index)=>[`u2.q${index}`,`u3.in${index+1}`]),...Array.from({length:4},(_,index)=>[`u3.out${index+1}`,`u4.in${index+1}`]),
+    ['u4.out','u5.b'],['u5.out','u6.gateA'],['u6.oscA','u8.in1'],
+    ...Array.from({length:8},(_,index)=>[`u2.q${index}`,`u7.in${index+1}`])
+  ],['u1.out','u2.q0','u2.q1','u4.out','u5.out','u6.oscA'],{scopeTimeDiv:.02});
+
+  const selector4051=canonicalPatchTemplate('04 · Selector CD4051',[
+    {id:'u1',type:'clock',x:45,y:70,params:{...moduleDefaults('clock'),freq:8,shape:.5,lfoMode:true}},
+    {id:'u2',type:'4040',x:330,y:65,params:moduleDefaults('4040')},
+    {id:'u3',type:'40106',x:700,y:70,params:{...moduleDefaults('40106'),osc1:110,osc2:165,osc3:220,osc4:330,osc5:440,osc6:660}},
+    {id:'u4',type:'4051',x:45,y:430,params:moduleDefaults('4051')},
+    {id:'u5',type:'buffer',x:570,y:455,params:moduleDefaults('buffer')},
+    {id:'u6',type:'audioMixer',x:45,y:810,params:{...moduleDefaults('audioMixer'),gain1:.72,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}},
+    {id:'u7',type:'leds',x:520,y:820,params:{...moduleDefaults('leds'),color:'blue'}}
+  ],[
+    ['u1.out','u2.clock'],['u2.q1','u4.selectA'],['u2.q2','u4.selectB'],['u2.q3','u4.selectC'],
+    ...Array.from({length:6},(_,index)=>[`u3.osc${index+1}`,`u4.ch${index}`]),['u2.q4','u4.ch6'],
+    ['u4.common','u5.in1'],['u5.out1a','u6.in1'],['u5.out1b','u7.in5'],
+    ...Array.from({length:4},(_,index)=>[`u2.q${index+1}`,`u7.in${index+1}`])
+  ],['u2.q1','u2.q2','u2.q3','u4.common','u5.out1a','u6.out'],{scopeTimeDiv:.02});
+
+  const rhythmMatrix=canonicalPatchTemplate('05 · Matriz de ritmos',[
+    {id:'u1',type:'clock',x:45,y:70,params:{...moduleDefaults('clock'),freq:12,shape:.5,lfoMode:true}},
+    {id:'u2',type:'4040',x:330,y:65,params:moduleDefaults('4040')},
+    {id:'u3',type:'switchMatrix',x:720,y:70,params:{...moduleDefaults('switchMatrix'),cell11:true,cell23:true,cell34:true,cell42:true}},
+    {id:'u4',type:'matrixMixer',x:45,y:430,params:{...moduleDefaults('matrixMixer'),gain11:1,gain21:.5,gain22:1,gain32:.5,gain33:1,gain43:.5,gain14:.5,gain44:1}},
+    {id:'u5',type:'40106',x:680,y:455,params:{...moduleDefaults('40106'),osc1:95,osc2:143,osc3:214,osc4:321}},
+    {id:'u6',type:'leds',x:45,y:900,params:{...moduleDefaults('leds'),color:'amber'}},
+    {id:'u7',type:'audioMixer',x:650,y:920,params:{...moduleDefaults('audioMixer'),gain1:.38,gain2:.33,gain3:.28,gain4:.23,gain5:0,gain6:0}}
+  ],[
+    ['u1.out','u2.clock'],...Array.from({length:4},(_,index)=>[`u2.q${index+1}`,`u3.row${index+1}`]),...Array.from({length:4},(_,index)=>[`u3.col${index+1}`,`u4.in${index+1}`]),
+    ...Array.from({length:4},(_,index)=>[`u4.out${index+1}`,`u5.cv${index+1}`]),...Array.from({length:4},(_,index)=>[`u5.osc${index+1}`,`u7.in${index+1}`]),
+    ...Array.from({length:4},(_,index)=>[`u4.out${index+1}`,`u6.in${index+1}`]),...Array.from({length:4},(_,index)=>[`u2.q${index+1}`,`u6.in${index+5}`])
+  ],['u2.q1','u2.q2','u4.out1','u4.out2','u5.osc1','u5.osc2'],{scopeTimeDiv:.02,scopeWidth:620,scopeHeight:300});
+
+  return [firstPulse,binaryDivisions,gateSequencer,selector4051,rhythmMatrix];
+}
+function defaultMelodiesAndRhythmsTemplate(){
+  const modules=[
+    {id:'u1',type:'clock',x:24,y:55,params:{freq:10,shape:.5,lfoMode:true}},
+    {id:'u2',type:'4040',x:291,y:58,params:{}},
+    {id:'u3',type:'audioMixer',x:710,y:78,params:{gain1:.8,gain2:.68,gain3:.9171428571428573,gain4:.44,gain5:.34,gain6:.26}},
+    {id:'u4',type:'4017',x:527,y:342,params:{}},
+    {id:'u7',type:'4051',x:746,y:340,params:{}},
+    {id:'u10',type:'40106',x:508,y:738,params:{osc1:1800,osc2:1,osc3:89,osc4:137,osc5:211,osc6:347,lfoMode:false}},
+    {id:'u14',type:'4093',x:24,y:359,params:{oscA:150.91666666666688,oscB:1800,oscC:173,oscD:61,lfoMode:false}},
+    {id:'u15',type:'gateTrigger',x:28,y:648,params:{pulse1:15.525000000000006,pulse2:21.749999999999996,pulse3:20,pulse4:20}},
+    {id:'u16',type:'not',x:279,y:911,params:{}}
+  ];
+  const userCables=[
+    ['u1.out','u2.clock'],
+    ['u4.q1','u7.ch0'],['u4.q2','u7.ch1'],['u4.q3','u7.ch2'],['u4.q4','u7.ch3'],
+    ['u4.q6','u7.ch5'],['u4.q8','u7.ch7'],['u7.common','u4.reset'],
+    ['u2.q2','u7.selectA'],['u2.q3','u7.selectB'],['u4.q0','u3.in1'],
+    ['u4.q9','u7.ch6'],['u4.q7','u7.ch4'],['u2.q6','u7.selectC'],
+    ['u10.osc1','u4.clock'],['u15.out1','u14.gateA'],['u14.oscA','u3.in2'],
+    ['u2.q2','u15.in1'],['u2.q4','u16.in'],['u16.out','u15.in2'],
+    ['u15.out2','u14.gateB'],['u14.oscB','u3.in3']
+  ];
+  const scopeTargets=['u14.oscA','u2.q2','u2.q4','u16.out','u15.out2','u14.oscB'];
+  return {version:6,name:'melodias 5ta y ritmitos',updatedAt:'2026-08-26T14:03:29.324Z',scopeTarget:'u14.oscB',scopeTargets,userCables,controls:{masterLevel:.58,scopeTimeDiv:.05,scopeWidth:900,scopeHeight:406},builder:{modules,nextModule:17}};
+}
+function defaultSabrosoTemplate(){
+  const modules=[
+    {id:'u1',type:'clock',x:70,y:78,params:{freq:7.897249999999962,shape:.5,lfoMode:true}},
+    {id:'u2',type:'4040',x:252,y:66,params:{}},
+    {id:'u3',type:'audioMixer',x:710,y:78,params:{gain1:.6000000000000001,gain2:1,gain3:.56,gain4:.44,gain5:.34,gain6:.26}},
+    {id:'u5',type:'xor',x:575,y:304,params:{}},
+    {id:'u6',type:'gateTrigger',x:766,y:440,params:{pulse1:15.524999999999999,pulse2:19.674999999999997,pulse3:20,pulse4:20}},
+    {id:'u7',type:'4093',x:109,y:422,params:{oscA:1207.375,oscB:1800,oscC:60.96666666666667,oscD:45.975,lfoMode:false}},
+    {id:'u8',type:'not',x:830,y:327,params:{}}
+  ];
+  const userCables=[
+    ['u1.out','u2.clock'],['u2.q1','u5.a'],['u7.oscA','u3.in1'],
+    ['u5.out','u6.in1'],['u6.out1','u7.gateA'],['u2.q3','u5.b'],
+    ['u6.out2','u7.gateD'],['u7.oscD','u3.in2'],['u2.q2','u8.in'],
+    ['u8.out','u6.in2'],['u7.oscB','u7.cvA'],['u7.oscC','u3.in3'],
+    ['u2.q4','u7.gateC']
+  ];
+  const scopeTargets=['u7.oscC','u2.q4','u2.q6','u2.q7','u2.q5'];
+  return {version:6,name:'sabroso',updatedAt:'2026-08-26T14:25:36.607Z',scopeTarget:'u2.q5',scopeTargets,userCables,controls:{masterLevel:.9466666666666665,scopeTimeDiv:.1,scopeWidth:830,scopeHeight:404},builder:{modules,nextModule:11}};
+}
+function defaultByteBeatTemplate(){
+  const modules=[
+    {id:'u1',type:'clock',x:45,y:70,params:{freq:1800,shape:.5,lfoMode:false}},
+    {id:'u2',type:'4040',x:330,y:65,params:{}},
+    {id:'u3',type:'xor',x:45,y:390,params:{}},
+    {id:'u4',type:'xor',x:300,y:390,params:{}},
+    {id:'u5',type:'and',x:555,y:390,params:{}},
+    {id:'u6',type:'xor',x:810,y:390,params:{}},
+    {id:'u7',type:'or',x:45,y:560,params:{}},
+    {id:'u8',type:'xor',x:300,y:560,params:{}},
+    {id:'u9',type:'not',x:555,y:560,params:{}},
+    {id:'u10',type:'and',x:810,y:560,params:{}},
+    {id:'u11',type:'xor',x:45,y:730,params:{}},
+    {id:'u12',type:'r2rDac',x:300,y:730,params:{}},
+    {id:'u13',type:'leds',x:45,y:980,params:{color:'green'}},
+    {id:'u14',type:'audioMixer',x:650,y:990,params:{gain1:.72,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ];
+  const bitSources=[['u3.out',7,1],['u4.out',6,2],['u5.out',5,3],['u6.out',4,4],['u7.out',3,5],['u8.out',2,6],['u10.out',1,7],['u11.out',0,8]];
+  const userCables=[
+    ['u1.out','u2.clock'],
+    ['u2.q8','u3.a'],['u2.q10','u3.b'],
+    ['u2.q7','u4.a'],['u2.q9','u4.b'],
+    ['u2.q6','u5.a'],['u2.q8','u5.b'],
+    ['u2.q5','u6.a'],['u2.q7','u6.b'],
+    ['u2.q4','u7.a'],['u2.q9','u7.b'],
+    ['u2.q3','u8.a'],['u2.q6','u8.b'],
+    ['u2.q8','u9.in'],['u2.q2','u10.a'],['u9.out','u10.b'],
+    ['u2.q1','u11.a'],['u2.q5','u11.b'],
+    ...bitSources.flatMap(([source,bit,led])=>[[source,`u12.b${bit}`],[source,`u13.in${led}`]]),
+    ['u12.out','u14.in1']
+  ];
+  const scopeTargets=['u1.out','u2.q8','u3.out','u7.out','u11.out','u12.out'];
+  return {version:6,name:'ByteBeat',updatedAt:'2026-08-26T15:00:00.000Z',scopeTarget:'u12.out',scopeTargets,userCables,controls:{masterLevel:.48,scopeTimeDiv:.002,scopeWidth:680,scopeHeight:320},builder:{modules,nextModule:15}};
+}
+function defaultRunglerTemplate(){
+  const modules=[
+    {id:'u1',type:'40106',x:45,y:70,params:{...moduleDefaults('40106'),osc1:127,osc2:83}},
+    {id:'u2',type:'xor',x:650,y:105,params:moduleDefaults('xor')},
+    {id:'u3',type:'4015',x:45,y:440,params:moduleDefaults('4015')},
+    {id:'u4',type:'r2rDac',x:470,y:450,params:moduleDefaults('r2rDac')},
+    {id:'u5',type:'buffer',x:45,y:740,params:moduleDefaults('buffer')},
+    {id:'u6',type:'attenuator',x:550,y:760,params:{...moduleDefaults('attenuator'),gain1:.55,gain2:.38,gain3:0,gain4:0}},
+    {id:'u7',type:'leds',x:45,y:1070,params:{...moduleDefaults('leds'),color:'amber'}},
+    {id:'u8',type:'audioMixer',x:600,y:1080,params:{...moduleDefaults('audioMixer'),gain1:.55,gain2:.45,gain3:.25,gain4:.2,gain5:0,gain6:0}}
+  ];
+  const userCables=[
+    ['u1.osc1','u5.in1'],['u5.out1a','u3.clockA'],['u5.out1b','u3.clockB'],['u5.out1c','u8.in1'],
+    ['u1.osc2','u5.in2'],['u5.out2a','u2.a'],['u5.out2b','u8.in2'],
+    ['u3.qB4','u5.in3'],['u5.out3a','u2.b'],['u5.out3b','u4.b5'],['u5.out3c','u8.in3'],
+    ['u2.out','u3.dataA'],['u3.qA4','u3.dataB'],['u3.qB2','u4.b7'],['u3.qB3','u4.b6'],
+    ['u4.out','u5.in4'],['u5.out4a','u6.in1'],['u5.out4b','u6.in2'],['u5.out4c','u8.in4'],['u6.out1','u1.cv1'],['u6.out2','u1.cv2'],
+    ...['A','B'].flatMap((register,registerIndex)=>Array.from({length:4},(_,index)=>[`u3.q${register}${index+1}`,`u7.in${registerIndex*4+index+1}`]))
+  ];
+  const scopeTargets=['u1.osc1','u1.osc2','u3.qB2','u3.qB3','u3.qB4','u4.out'];
+  return {version:6,name:'Rungler',updatedAt:'2026-08-25T00:00:00.000Z',scopeTarget:'u4.out',scopeTargets,userCables,controls:{masterLevel:.48,scopeTimeDiv:.002,scopeWidth:620,scopeHeight:300},builder:{modules,nextModule:9}};
+}
+function defaultTemplates(){return [defaultBaseTemplate(),...defaultLearningTemplates(),defaultMelodiesAndRhythmsTemplate(),defaultSabrosoTemplate(),defaultByteBeatTemplate(),defaultRunglerTemplate()];}
 function builderSnapshot(){return cloneData(builder);}
 function normalizedCanvasModules(snapshot){
   const boards=snapshot?.boards||[],legacy=boards.length>0;
@@ -186,7 +365,7 @@ function builderFader(module,param,label){
   const value=module.params[param];
   return `<div class="mix-strip"><button class="jack input" data-port="${module.id}.in${label}" data-kind="input"></button><div class="mini-fader" data-module-id="${module.id}" data-param="${param}" data-value="${value}"></div><b>${label}</b></div>`;
 }
-const builderChipTypes=new Set(['4051','4066','4040','4017','4093','40106']);
+const builderChipTypes=new Set(['4051','4066','4040','4015','4017','4093','40106']);
 function builderDipBank(module,ports){return ports.map(([port,label,kind='input'])=>builderJack(module,port,label,kind)).join('');}
 function builderDipCore(module,title,subtitle,tone,leftPorts,rightPorts,extra=''){
   return `<div class="builder-dip-layout builder-dip-${module.type}"><div class="builder-dip-bank left-bank">${builderDipBank(module,leftPorts)}</div><div class="builder-dip-chip ${tone}"><div class="notch"></div><div class="pins leftpins"></div><div class="pins rightpins"></div><div class="chip-title">${escapeHtml(title)}</div><div class="chip-sub">${escapeHtml(subtitle)}</div></div><div class="builder-dip-bank right-bank">${builderDipBank(module,rightPorts)}</div></div>${extra}`;
@@ -222,6 +401,10 @@ function builderDiodeOr(module){
   const inputs=Array.from({length:8},(_,index)=>{const channel=index+1;return `<div class="diode-or-channel">${builderJack(module,`in${channel}`,`IN ${channel}`,'input',true)}<span class="diode-symbol" aria-hidden="true">▷│</span></div>`;}).join('');
   return `<div class="diode-or-inputs">${inputs}</div><div class="diode-or-bus"><span>DIODES</span><i></i><b>OR</b><i></i></div><div class="diode-or-output">${builderJack(module,'out','OR OUT','output',true)}</div><div class="diode-or-note">HIGH EN CUALQUIER INPUT = HIGH · SIN SUMA DE AMPLITUD</div>`;
 }
+function builderR2rDac(module){
+  const bits=Array.from({length:8},(_,index)=>7-index).map(bit=>`<div class="r2r-bit">${builderJack(module,`b${bit}`,`B${bit}`,'input',true)}<span class="monitor-led" data-led-port="${module.id}.b${bit}" role="img" aria-label="Bit ${bit}"></span><b>${bit===7?'MSB':bit===0?'LSB':`×${Math.pow(2,bit)}`}</b></div>`).join('');
+  return `<div class="r2r-grid">${bits}</div><div class="r2r-ladder" aria-hidden="true"><span>R</span><i></i><span>2R</span><i></i><span>R</span><i></i><span>2R</span></div><div class="r2r-output">${builderJack(module,'out','CV OUT · 0…1','output',true)}</div><div class="r2r-note">B7 = MSB · B0 = LSB · CÓDIGO / 255 · MODELO IDEAL</div>`;
+}
 function builderAttenuator(module){
   const channels=Array.from({length:4},(_,index)=>{
     const channel=index+1;
@@ -237,12 +420,26 @@ function builderBuffer(module){
   }).join('');
   return `<div class="buffer-grid">${channels}</div><div class="buffer-note">4 CANALES INDEPENDIENTES · CADA IN ALIMENTA 4 OUT</div>`;
 }
+function builderMatrixMixer(module){
+  const outputs=Array.from({length:4},(_,index)=>builderJack(module,`out${index+1}`,`OUT ${index+1}`,'output',true)).join(''),rows=Array.from({length:4},(_,inputIndex)=>{
+    const input=inputIndex+1,levels=Array.from({length:4},(_,outputIndex)=>builderKnob(module,`gain${input}${outputIndex+1}`,`${input}→${outputIndex+1}`,0,1,'%')).join('');
+    return `<div class="matrix-mixer-row"><b>IN ${input}</b>${builderJack(module,`in${input}`,`IN ${input}`,'input',true)}<div class="matrix-mixer-levels">${levels}</div></div>`;
+  }).join('');
+  return `<div class="matrix-mixer-outputs"><span>TO</span>${outputs}</div><div class="matrix-mixer-grid">${rows}</div><div class="matrix-note">16 ENVÍOS ATENUADOS · CV 0…1 / AUDIO BIPOLAR · FEEDBACK CONTROLADO</div>`;
+}
+function builderSwitchMatrix(module){
+  const columns=Array.from({length:4},(_,index)=>builderJack(module,`col${index+1}`,`COL ${index+1}`,'io',true)).join(''),rows=Array.from({length:4},(_,rowIndex)=>{
+    const row=rowIndex+1,cells=Array.from({length:4},(_,columnIndex)=>{const column=columnIndex+1,param=`cell${row}${column}`,active=Boolean(module.params[param]);return `<button class="switch-matrix-cell${active?' is-active':''}" type="button" data-switch-matrix-module="${module.id}" data-switch-matrix-param="${param}" aria-pressed="${active}" aria-label="Unir fila ${row} y columna ${column}"><span></span></button>`;}).join('');
+    return `<div class="switch-matrix-row">${builderJack(module,`row${row}`,`ROW ${row}`,'io',true)}<div class="switch-matrix-cells">${cells}</div></div>`;
+  }).join('');
+  return `<div class="switch-matrix-columns"><span>↔</span>${columns}</div><div class="switch-matrix-grid">${rows}</div><div class="matrix-note">CRUCES PASIVOS BIDIRECCIONALES · VARIAS RUTAS PUEDEN FORMAR UNA RED · CONFLICTO = X</div>`;
+}
 function builderModuleBody(module){
   if(module.type==='4051'){
-    const left=Array.from({length:4},(_,index)=>[`ch${index}`,`I/O ${index}`,'io']);
-    const right=Array.from({length:4},(_,index)=>[`ch${index+4}`,`I/O ${index+4}`,'io']);
-    const controls=`<div class="mux-common-io">${builderJack(module,'common','COMMON I/O','io',true)}</div><div class="builder-dip-controls cols-4">${builderJack(module,'selectA','SELECT A')}${builderJack(module,'selectB','SELECT B')}${builderJack(module,'selectC','SELECT C')}${builderJack(module,'inhibit','INHIBIT')}</div><div class="bilateral-note">CANAL SELECCIONADO ↔ COMMON · INHIBIT HIGH = Z</div>`;
-    return builderDipCore(module,'CD4051BE','8-CHANNEL MUX / DEMUX','tone-4051',left,right,controls);
+    const left=[['selectA','SELECT A'],['selectB','SELECT B'],['selectC','SELECT C'],['inhibit','INHIBIT']];
+    const right=Array.from({length:8},(_,index)=>[`ch${index}`,`I/O ${index}`,'io']);
+    const common=`<div class="mux-common-io">${builderJack(module,'common','COMMON I/O','io',true)}</div>`;
+    return builderDipCore(module,'CD4051BE','8-CHANNEL MUX / DEMUX','tone-4051',left,right,common);
   }
   if(module.type==='4066'){
     const left=Array.from({length:4},(_,index)=>[`a${index+1}`,`CH ${index+1} · A`,'io']);
@@ -255,6 +452,7 @@ function builderModuleBody(module){
   if(module.type==='gateTrigger')return builderGateTrigger(module);
   if(module.type==='leds')return builderLedMonitor(module);
   if(module.type==='diodeOr')return builderDiodeOr(module);
+  if(module.type==='r2rDac')return builderR2rDac(module);
   if(module.type==='attenuator')return builderAttenuator(module);
   if(module.type==='buffer')return builderBuffer(module);
   if(logicGateTypes.has(module.type))return builderLogicGate(module);
@@ -263,6 +461,9 @@ function builderModuleBody(module){
     return `${oscillatorRangeSelector(module)}<div class="builder-control-grid cols-2">${builderKnob(module,'freq','FREQ',range.min,range.max)}${builderKnob(module,'shape','DUTY',.1,.9,'%')}</div><div class="builder-section-label">OUTPUT</div>${builderJack(module,'out','CLOCK OUT','output')}`;
   }
   if(module.type==='4040')return builderDipCore(module,'CD4040BE','12-STAGE COUNTER · 10 OUT','tone-4040',[['clock','CLOCK'],['reset','RESET (HIGH)']],Array.from({length:10},(_,i)=>[`q${i+1}`,`Q${i+1}`,'output']));
+  if(module.type==='4015')return builderDipCore(module,'CD4015BE','DUAL 4-BIT SHIFT REGISTER','tone-4015',[
+    ['dataA','A · DATA'],['clockA','A · CLOCK ↑'],['resetA','A · RESET HIGH'],['dataB','B · DATA'],['clockB','B · CLOCK ↑'],['resetB','B · RESET HIGH']
+  ],['A','B'].flatMap(register=>Array.from({length:4},(_,i)=>[`q${register}${i+1}`,`${register} · Q${i+1}`,'output'])));
   if(module.type==='4017')return builderDipCore(module,'CD4017BE','DECADE COUNTER','tone-4017',[['clock','CLOCK INPUT'],['reset','RESET'],['clockEnable','CLK ENABLE (LOW)']],[...Array.from({length:10},(_,i)=>[`q${i}`,`Q${i}`,'output']),['carryOut','CARRY OUT','output']]);
   if(module.type==='4093'){
     const range=oscillatorFrequencyRange(module);
@@ -278,11 +479,13 @@ function builderModuleBody(module){
     return `<div class="builder-osc-assembly builder-40106-assembly">${chip}${rcBox}</div>`;
   }
   if(module.type==='cvMixer')return `<div class="builder-fader-grid cols-8">${Array.from({length:8},(_,i)=>builderFader(module,`gain${i+1}`,i+1)).join('')}</div><div class="builder-section-label">UNIPOLAR 0…1</div>${builderJack(module,'out','CV OUT','output')}`;
+  if(module.type==='matrixMixer')return builderMatrixMixer(module);
+  if(module.type==='switchMatrix')return builderSwitchMatrix(module);
   if(module.type==='audioMixer')return `<div class="builder-fader-grid cols-6">${Array.from({length:6},(_,i)=>builderFader(module,`gain${i+1}`,i+1)).join('')}</div><div class="builder-section-label">AUDIO BUS</div>${builderJack(module,'out','MIX OUT','output')}`;
   return '';
 }
-function builderModuleHeight(type){return ({'4051':320,'4066':250,logic:125,buttons:285,gateTrigger:235,leds:195,diodeOr:190,attenuator:220,buffer:265,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4017':315,'4093':295,'40106':345,cvMixer:175,audioMixer:175})[type]||190;}
-function builderModuleWidth(type){return ({'4051':480,'4066':390,logic:200,buttons:350,gateTrigger:430,leds:520,diodeOr:500,attenuator:410,buffer:470,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4017':380,'4093':550,'40106':580,cvMixer:430,audioMixer:420})[type]||260;}
+function builderModuleHeight(type){return ({'4051':280,'4066':250,logic:125,buttons:285,gateTrigger:235,leds:195,diodeOr:190,r2rDac:215,attenuator:220,buffer:265,and:145,or:145,not:145,nand:145,xor:145,clock:205,'4040':300,'4015':265,'4017':315,'4093':295,'40106':345,cvMixer:175,matrixMixer:390,switchMatrix:315,audioMixer:175})[type]||190;}
+function builderModuleWidth(type){return ({'4051':480,'4066':390,logic:200,buttons:350,gateTrigger:430,leds:520,diodeOr:500,r2rDac:520,attenuator:410,buffer:470,and:220,or:220,not:220,nand:220,xor:220,clock:230,'4040':330,'4015':390,'4017':380,'4093':550,'40106':580,cvMixer:430,matrixMixer:590,switchMatrix:480,audioMixer:420})[type]||260;}
 function builderModuleMarkup(module){
   const spec=moduleCatalog[module.type];
   return `<div class="builder-module builder-${module.type}${builderChipTypes.has(module.type)?' builder-chip-module':''}" data-module-id="${module.id}" style="left:${module.x}px;top:${module.y}px"><div class="module-tag"><span class="module-title">MOVER · ${escapeHtml(spec.shortLabel)}</span><span class="module-instance">${module.id.toUpperCase()}</span><button class="module-remove" data-remove-module="${module.id}" title="Quitar módulo" aria-label="Quitar ${escapeHtml(spec.label)}">×</button></div><div class="builder-module-body">${builderModuleBody(module)}</div></div>`;
@@ -410,9 +613,10 @@ function writeTemplates(templates){localStorage.setItem(templateStorageKey,JSON.
 function readSelectedTemplate(){try{return localStorage.getItem(selectedTemplateStorageKey)||'';}catch{return '';}}
 function rememberSelectedTemplate(name){try{name?localStorage.setItem(selectedTemplateStorageKey,name):localStorage.removeItem(selectedTemplateStorageKey);}catch{}}
 function isBaseTemplate(name){return String(name||'').trim().toLowerCase()==='base';}
+function isDefaultTemplate(name){const normalized=String(name||'').trim().toLowerCase();return canonicalTemplateNames.some(item=>item.toLowerCase()===normalized);}
 function ensureDefaultTemplates(){
   try{
-    const templates=readTemplates().filter(template=>!isBaseTemplate(template.name));templates.unshift(defaultBaseTemplate());writeTemplates(templates);
+    const customTemplates=readTemplates().filter(template=>!isDefaultTemplate(template.name));writeTemplates([...defaultTemplates(),...customTemplates]);
   }catch{}
 }
 let templateDeleteCandidate=null;
@@ -422,14 +626,14 @@ function resetTemplateDeleteConfirmation(){
   button.textContent='ELIMINAR TEMPLATE';button.classList.remove('confirm-delete');
 }
 function updateCurrentTemplateLabel(){
-  const current=$('#templateCurrent'),save=$('#saveTemplateBtn'),remove=$('#deleteTemplateBtn'),select=$('#templateSelect'),exists=state.templateName&&readTemplates().some(template=>template.name===state.templateName),readOnly=exists&&isBaseTemplate(state.templateName);
+  const current=$('#templateCurrent'),save=$('#saveTemplateBtn'),remove=$('#deleteTemplateBtn'),select=$('#templateSelect'),exists=state.templateName&&readTemplates().some(template=>template.name===state.templateName),readOnly=exists&&isDefaultTemplate(state.templateName);
   if(current){current.textContent=exists?`ACTUAL · ${state.templateName}${readOnly?' · SOLO LECTURA':''}`:'ACTUAL · SIN GUARDAR';current.classList.toggle('read-only',Boolean(readOnly));}
-  if(save){save.disabled=!exists||readOnly;save.title=readOnly?'Base es de solo lectura: usá Guardar como con otro nombre':exists?`Sobrescribir ${state.templateName}`:'Usá Guardar como para crear un template';}
-  if(remove){const protectedSelection=isBaseTemplate(select?.value);remove.disabled=!select?.value||protectedSelection;remove.title=protectedSelection?'Base es de solo lectura y no se puede eliminar':'Eliminar el template seleccionado';}
+  if(save){save.disabled=!exists||readOnly;save.title=readOnly?'Este template default es de solo lectura: usá Guardar como con otro nombre':exists?`Sobrescribir ${state.templateName}`:'Usá Guardar como para crear un template';}
+  if(remove){const protectedSelection=isDefaultTemplate(select?.value);remove.disabled=!select?.value||protectedSelection;remove.title=protectedSelection?'Los templates default son de solo lectura y no se pueden eliminar':'Eliminar el template seleccionado';}
 }
 function renderTemplateOptions(selected=state.templateName||readSelectedTemplate()||'base'){
   const select=$('#templateSelect');if(!select)return;const templates=readTemplates();
-  select.innerHTML=templates.length?templates.map(template=>`<option value="${escapeHtml(template.name)}">${escapeHtml(template.name)}${isBaseTemplate(template.name)?' · SOLO LECTURA':''}</option>`).join(''):'<option value="">Sin templates guardados</option>';
+  select.innerHTML=templates.length?templates.map(template=>`<option value="${escapeHtml(template.name)}">${escapeHtml(template.name)}${isDefaultTemplate(template.name)?' · SOLO LECTURA':''}</option>`).join(''):'<option value="">Sin templates guardados</option>';
   const preferred=templates.some(template=>template.name===selected)?selected:templates.some(template=>template.name==='base')?'base':templates[0]?.name||'';
   if(preferred)select.value=preferred;
   const hasTemplates=templates.length>0;select.disabled=!hasTemplates;$('#loadTemplateBtn').disabled=!hasTemplates;$('#deleteTemplateBtn').disabled=!hasTemplates;$('#exportTemplateBtn').disabled=!hasTemplates;resetTemplateDeleteConfirmation();
@@ -498,12 +702,12 @@ async function importTemplatesFromFile(file){
 function saveCurrentTemplate(){
   const name=state.templateName,templates=readTemplates(),existing=templates.findIndex(template=>template.name===name);
   if(!name||existing<0){state.templateName=null;rememberSelectedTemplate(null);renderTemplateOptions();announce('Este patch todavía no tiene template. Usá GUARDAR COMO para crear uno.');$('#templateName').focus();return;}
-  if(isBaseTemplate(name)){announce('Base es de solo lectura. Escribí otro nombre y usá GUARDAR COMO.');$('#templateName').focus();return;}
+  if(isDefaultTemplate(name)){announce(`“${name}” es un template default de solo lectura. Escribí otro nombre y usá GUARDAR COMO.`);$('#templateName').focus();return;}
   templates.splice(existing,1,currentTemplate(name));writeTemplates(templates);rememberSelectedTemplate(name);renderTemplateOptions(name);$('#patchTitle').textContent=`Template · ${name}`;announce(`Cambios guardados en “${name}”.`);
 }
 function saveTemplateAs(){
   const input=$('#templateName'),name=input.value.trim();if(!name){announce('Escribí un nombre para guardar el template.');input.focus();return;}
-  if(isBaseTemplate(name)){announce('El nombre “base” está reservado para el template de solo lectura. Elegí otro nombre.');input.focus();input.select();return;}
+  if(isDefaultTemplate(name)){announce(`El nombre “${name}” está reservado para un template default de solo lectura. Elegí otro nombre.`);input.focus();input.select();return;}
   const templates=readTemplates(),existing=templates.findIndex(template=>template.name===name);
   if(existing>=0&&!confirm(`Ya existe “${name}”. ¿Sobrescribirlo?`))return;
   const value=currentTemplate(name);existing>=0?templates.splice(existing,1,value):templates.push(value);writeTemplates(templates);state.templateName=name;rememberSelectedTemplate(name);input.value='';renderTemplateOptions(name);$('#patchTitle').textContent=`Template · ${name}`;announce(`Template “${name}” guardado y establecido como actual.`);
@@ -523,7 +727,7 @@ function loadStartupTemplate(){
 function deleteTemplate(){
   const name=$('#templateSelect').value,templates=readTemplates();
   if(!name||!templates.some(template=>template.name===name)){renderTemplateOptions();announce('No hay un template guardado para eliminar.');return;}
-  if(isBaseTemplate(name)){resetTemplateDeleteConfirmation();updateCurrentTemplateLabel();announce('Base es de solo lectura y no se puede eliminar.');return;}
+  if(isDefaultTemplate(name)){resetTemplateDeleteConfirmation();updateCurrentTemplateLabel();announce(`“${name}” es un template default de solo lectura y no se puede eliminar.`);return;}
   if(templateDeleteCandidate!==name){
     templateDeleteCandidate=name;const button=$('#deleteTemplateBtn');button.textContent='CONFIRMAR BORRADO';button.classList.add('confirm-delete');
     announce(`Confirmá para eliminar definitivamente el template “${name}”.`);return;
@@ -586,7 +790,7 @@ async function startAudio(){
     state.ctx=new AC();state.gain=state.ctx.createGain();state.gain.gain.value=.22*Math.max(0,Math.min(1,Number(state.masterLevel)||0));state.gain.connect(state.ctx.destination);let fallbackReason='';
     try{
       if(!state.ctx.audioWorklet||typeof AudioWorkletNode==='undefined')throw new Error('AudioWorklet no está disponible en este origen');
-      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=1');
+      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=2');
       const processor=new AudioWorkletNode(state.ctx,'lunetta-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
       processor.connect(state.gain);processor.port.onmessage=event=>{if(event.data?.type==='ready'){state.audioReady=true;updateAudioBtn();}else if(event.data?.type==='error')announce(`Error en AudioWorklet: ${event.data.message}.`);};
       state.processor=processor;state.audioBackend='worklet';state.audioReady=false;
@@ -699,14 +903,17 @@ function outputDependsOn(outputId,targetId,visited=new Set()){
   const info=dynamicPortInfo(outputId);if(!info)return false;
   const {module,port}=info;let inputs=[];
   if(module.type==='4040'&&divider4040PortPattern.test(port))inputs=['clock','reset'];
+  else if(module.type==='4015'&&/^q[AB][1-4]$/.test(port)){const register=port.at(1);inputs=[`data${register}`,`clock${register}`,`reset${register}`];}
   else if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut'))inputs=['clock'];
   else if(module.type==='attenuator'&&/^out[1-4]$/.test(port))inputs=[`in${port.slice(3)}`];
   else if(module.type==='buffer'&&/^out[1-4][a-d]$/.test(port))inputs=[`in${port.slice(3,4)}`];
   else if(module.type==='buttons'&&/^out[1-4]$/.test(port)&&module.params.signalMode)inputs=[`in${port.slice(3)}`];
   else if(module.type==='gateTrigger'&&/^out[1-4]$/.test(port))inputs=[`in${port.slice(3)}`];
   else if(module.type==='diodeOr'&&port==='out')inputs=Array.from({length:8},(_,index)=>`in${index+1}`);
+  else if(module.type==='r2rDac'&&port==='out')inputs=Array.from({length:8},(_,index)=>`b${index}`);
   else if(logicGateTypes.has(module.type)&&port==='out')inputs=module.type==='not'?['in']:['a','b'];
   else if(module.type==='cvMixer'&&port==='out')inputs=Array.from({length:8},(_,index)=>`in${index+1}`);
+  else if(module.type==='matrixMixer'&&/^out[1-4]$/.test(port))inputs=Array.from({length:4},(_,index)=>`in${index+1}`);
   else if(module.type==='audioMixer'&&port==='out')inputs=Array.from({length:6},(_,index)=>`in${index+1}`);
   return inputs.some(input=>outputDependsOn(connectionFor(`${module.id}.${input}`),targetId,visited));
 }
@@ -800,6 +1007,13 @@ function bindMomentaryControl(button){
   button.addEventListener('keydown',event=>{if(![' ','Enter'].includes(event.key)||event.repeat)return;event.preventDefault();press();});
   button.addEventListener('keyup',event=>{if(![' ','Enter'].includes(event.key))return;event.preventDefault();release();});button.addEventListener('blur',release);
 }
+function bindSwitchMatrixCell(button){
+  if(button.dataset.switchMatrixBound)return;button.dataset.switchMatrixBound='true';
+  button.addEventListener('click',()=>{
+    const module=builder.modules.find(item=>item.id===button.dataset.switchMatrixModule),param=button.dataset.switchMatrixParam;if(!module||!(param in module.params))return;
+    pushHistory(`conmutar ${module.id}.${param}`);module.params[param]=!module.params[param];button.classList.toggle('is-active',module.params[param]);button.setAttribute('aria-pressed',String(module.params[param]));signalEngine.invalidateSamples();publishAudioModuleParams(module);announce(`${module.id.toUpperCase()} ${param.toUpperCase()} ${module.params[param]?'CERRADO':'ABIERTO'}.`);
+  });
+}
 
 let dragGesture=null,suppressClickFor=null;
 function bindJack(jack){
@@ -826,7 +1040,7 @@ function bindJack(jack){
   });
 }
 function bindInteractiveElements(root=document){
-  root.querySelectorAll('.jack').forEach(bindJack);root.querySelectorAll('.knob').forEach(bindKnob);root.querySelectorAll('.mini-fader').forEach(bindFader);root.querySelectorAll('.logic-push-button').forEach(bindMomentaryControl);
+  root.querySelectorAll('.jack').forEach(bindJack);root.querySelectorAll('.knob').forEach(bindKnob);root.querySelectorAll('.mini-fader').forEach(bindFader);root.querySelectorAll('.logic-push-button').forEach(bindMomentaryControl);root.querySelectorAll('.switch-matrix-cell').forEach(bindSwitchMatrixCell);
 }
 
 $('#audioBtn').addEventListener('click',()=>state.audio?stopAudio():startAudio());

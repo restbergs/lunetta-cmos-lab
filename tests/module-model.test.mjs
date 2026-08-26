@@ -105,6 +105,24 @@ function createTemplateTransfer(){
   return context.transfer;
 }
 
+function createCanonicalTemplates(){
+  const start=appSource.indexOf('function defaultBaseTemplate');
+  const end=appSource.indexOf('function builderSnapshot');
+  assert.notEqual(start,-1,'No se encontró la biblioteca default');assert.notEqual(end,-1,'No se encontró el final de la biblioteca default');
+  const switchDefaults=Object.fromEntries(Array.from({length:4},(_,row)=>Array.from({length:4},(_,column)=>[`cell${row+1}${column+1}`,false])).flat());
+  const matrixDefaults=Object.fromEntries(Array.from({length:4},(_,input)=>Array.from({length:4},(_,output)=>[`gain${input+1}${output+1}`,0])).flat());
+  const defaults={
+    clock:{freq:120,shape:.5,lfoMode:false},buttons:{pullUp:false,toggleMode:false,signalMode:false,toggle1:false,toggle2:false,toggle3:false,toggle4:false},
+    leds:{color:'red'},
+    '4093':{oscA:83,oscB:47,oscC:173,oscD:61,lfoMode:false},
+    '40106':{osc1:31,osc2:53,osc3:89,osc4:137,osc5:211,osc6:347,lfoMode:false},
+    attenuator:{gain1:1,gain2:1,gain3:1,gain4:1},switchMatrix:switchDefaults,matrixMixer:matrixDefaults,
+    audioMixer:{gain1:.8,gain2:.68,gain3:.56,gain4:.44,gain5:.34,gain6:.26}
+  },context={moduleDefaults:type=>structuredClone(defaults[type]||{})};vm.createContext(context);
+  vm.runInContext(`${appSource.slice(start,end)}globalThis.templates=defaultTemplates();`,context);return structuredClone(context.templates);
+}
+function createRunglerTemplate(){return createCanonicalTemplates().find(template=>template.name==='Rungler');}
+
 const logic={id:'logic',type:'logic',params:{}};
 const clock={id:'clock',type:'clock',params:{freq:10,shape:.5}};
 
@@ -229,6 +247,31 @@ test('CD4066 propaga clocks y expone la contención entre drivers opuestos',()=>
   assert.equal(model.signal('bilateral.a3',.06),model.SIGNAL_X);
   assert.equal(model.signal('bilateral.b3',.06),model.SIGNAL_X);
   assert.equal(model.engine.diagnostics().status,'contention');
+});
+
+test('Switch Matrix 4×4 une cruces bidireccionales, aísla en Z y conserva clocks',()=>{
+  const defaults=Object.fromEntries(Array.from({length:4},(_,row)=>Array.from({length:4},(_,column)=>[`cell${row+1}${column+1}`,false])).flat()),matrix={id:'matrix',type:'switchMatrix',params:defaults},forward=createModel([logic,clock,matrix]);
+  forward.connectNet('logic.high','matrix.row1');
+  assert.equal(forward.signal('matrix.col1',0),forward.SIGNAL_Z,'Un cruce abierto debe aislar fila y columna');
+  forward.modules[2].params.cell11=true;forward.engine.invalidateSamples();
+  assert.equal(forward.signal('matrix.col1',.01),1,'Un cruce cerrado debe conducir fila → columna');
+  assert.equal(forward.signal('matrix.col2',.01),forward.SIGNAL_Z,'Los demás cruces deben permanecer aislados');
+  assert.equal(forward.engine.topologySnapshot().bridges.length,16);
+
+  const reverse=createModel([logic,{id:'matrix',type:'switchMatrix',params:{...defaults,cell24:true}}]);reverse.connectNet('logic.low','matrix.col4');
+  assert.equal(reverse.signal('matrix.row2',.01),0,'El mismo cruce debe conducir columna → fila');
+
+  const clocked=createModel([clock,{id:'matrix',type:'switchMatrix',params:{...defaults,cell32:true}}]);clocked.connectNet('clock.out','matrix.row3');
+  assert.equal(clocked.freqOfOutput('matrix.col2'),10);assert.equal(clocked.signal('matrix.col2',.01),1);assert.equal(clocked.signal('matrix.col2',.06),0);
+});
+
+test('Switch Matrix 4×4 forma redes múltiples y reporta contención X',()=>{
+  const defaults=Object.fromEntries(Array.from({length:4},(_,row)=>Array.from({length:4},(_,column)=>[`cell${row+1}${column+1}`,false])).flat()),matrix={id:'matrix',type:'switchMatrix',params:{...defaults,cell11:true,cell21:true}},model=createModel([logic,matrix]);
+  model.connectNet('logic.high','matrix.row1');model.connectNet('logic.low','matrix.row2');
+  assert.equal(model.signal('matrix.col1',.01),model.SIGNAL_X,'Dos filas opuestas sobre una columna deben contender');
+  assert.equal(model.signal('matrix.row1',.01),model.SIGNAL_X,'La contención debe verse en toda la red unida');
+  model.modules[1].params.cell21=false;model.engine.invalidateSamples();
+  assert.equal(model.signal('matrix.col1',.02),1,'Abrir uno de los cruces debe separar nuevamente las redes');
 });
 
 test('Las redes resuelven Z, pulls, drivers compatibles y contención X',()=>{
@@ -422,6 +465,29 @@ test('El combinador por diodos implementa OR lógico de ocho entradas sin mezcla
   assert.ok(appSource.includes("diodeOr:{label:'8× DIODE OR'"));
 });
 
+test('DAC R-2R convierte exhaustivamente ocho bits a CV normalizado y propaga X',()=>{
+  const buttonParams=()=>({pullUp:false,toggleMode:true,signalMode:false,toggle1:false,toggle2:false,toggle3:false,toggle4:false});
+  const model=createModel([{id:'bitsLow',type:'buttons',params:buttonParams()},{id:'bitsHigh',type:'buttons',params:buttonParams()},{id:'dac',type:'r2rDac',params:{}}]);
+  for(let bit=0;bit<8;bit++){const source=bit<4?'bitsLow':'bitsHigh',channel=bit%4+1;model.connect(`${source}.out${channel}`,`dac.b${bit}`);}
+  for(let code=0;code<256;code++){
+    for(let bit=0;bit<8;bit++){const source=bit<4?model.modules[0]:model.modules[1];source.params[`toggle${bit%4+1}`]=Boolean(code&1<<bit);}
+    model.engine.invalidateSamples();assert.ok(Math.abs(model.signal('dac.out',code/1000)-code/255)<1e-12,`Código ${code}`);
+  }
+  assert.equal(model.engine.portInfo('dac.out').domain,'continuous');
+
+  const unknown=createModel([logic,{id:'dac',type:'r2rDac',params:{}}]);unknown.connectNet('logic.high','dac.b7');unknown.connectNet('logic.low','dac.b7');
+  assert.equal(unknown.signal('dac.out',0),unknown.SIGNAL_X,'Una entrada en contención debe volver desconocido el código');
+  assert.equal(createModel([{id:'dac',type:'r2rDac',params:{}}]).signal('dac.out',0),0,'Bits libres deben caer a LOW por pull-down');
+});
+
+test('DAC R-2R conserva eventos de sus ocho entradas y coincide con evaluación fresca',()=>{
+  const modules=[...Array.from({length:8},(_,bit)=>({id:`clock${bit}`,type:'clock',params:{freq:17+bit*13,shape:.5}})),{id:'dac',type:'r2rDac',params:{}}],cables=Array.from({length:8},(_,bit)=>[`clock${bit}.out`,`dac.b${bit}`]),cached=createModel(modules,{eventCaching:true}),fresh=createModel(modules,{eventCaching:false});
+  connectAll(cached,cables);connectAll(fresh,cables);
+  for(let sample=0;sample<=2400;sample++){const time=sample/48000;assertEquivalentSignal(cached.signal('dac.out',time),fresh.signal('dac.out',time),`R-2R @ ${sample}`);}
+  assert.equal(cached.freqOfOutput('dac.out'),Array.from({length:8},(_,bit)=>17+bit*13).reduce((sum,value)=>sum+value,0));
+  assert.ok(cached.engine.performanceSnapshot().eventCacheHits>0);
+});
+
 test('El atenuador cuádruple regula cuatro señales sin mezclarlas',()=>{
   const attenuator={id:'attenuator',type:'attenuator',params:{gain1:.25,gain2:.5,gain3:0,gain4:1}};
   const audio={id:'audio',type:'audioMixer',params:{gain1:1,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}};
@@ -503,6 +569,80 @@ test('CD4040 aplica Reset asíncrono activo en HIGH y pull-down virtual',()=>{
   assert.equal(model.signal('divider.q1',.251),1,'Al liberar RESET el siguiente flanco descendente debe volver a contar');
 });
 
+test('CD4015 desplaza en flancos ascendentes, separa ambos registros y resetea en HIGH',()=>{
+  const register={id:'register',type:'4015',params:{}},model=createModel([logic,clock,register]);
+  model.connect('logic.high','register.dataA');model.connect('logic.high','register.dataB');model.connect('clock.out','register.clockA');
+
+  assert.equal(model.signal('register.qA1',.001),0,'El nivel inicial del clock no debe contarse como flanco');
+  assert.equal(model.signal('register.qA1',.101),1,'DATA A debe entrar en Q1 con el primer flanco ascendente');
+  assert.equal(model.signal('register.qA2',.101),0);
+  assert.equal(model.signal('register.qA2',.201),1,'El dato anterior debe avanzar una etapa por flanco');
+  assert.equal(model.signal('register.qB1',.201),0,'El registro B no debe avanzar sin su propio clock');
+  assert.equal(model.freqOfOutput('register.qA4'),10,'Cada salida conserva como cota la frecuencia de su clock');
+  assert.equal(model.freqOfOutput('register.qB4'),0);
+
+  model.connect('logic.high','register.resetA');
+  assert.equal(model.signal('register.qA1',.22),0,'RESET A HIGH debe borrar inmediatamente su mitad');
+  assert.equal(model.signal('register.qA2',.22),0);
+  assert.equal(model.signal('register.qB1',.22),0,'RESET A no debe afectar al registro B');
+});
+
+test('CD4015 permite encadenar sus dos mitades como un registro de ocho etapas',()=>{
+  const register={id:'register',type:'4015',params:{}},model=createModel([logic,clock,register]);
+  model.connect('logic.high','register.dataA');model.connect('clock.out','register.clockA');model.connect('clock.out','register.clockB');model.connect('register.qA4','register.dataB');
+
+  model.signal('register.qB4',.001);
+  for(let edge=1;edge<=4;edge++)model.signal('register.qB4',edge/10+.001);
+  assert.equal(model.signal('register.qA4',.401),1,'El cuarto flanco debe alcanzar Q4 A');
+  assert.equal(model.signal('register.qB1',.401),0,'B debe capturar el Q4 A previo al mismo flanco');
+  assert.equal(model.signal('register.qB1',.501),1,'El quinto flanco debe ingresar el primer bit en B');
+  model.signal('register.qB4',.601);model.signal('register.qB4',.701);
+  assert.equal(model.signal('register.qB4',.801),1,'Ocho flancos deben llevar el primer bit hasta Q4 B');
+
+  model.connect('logic.high','register.resetA');model.connect('logic.high','register.resetB');
+  for(const half of ['A','B'])for(let stage=1;stage<=4;stage++)assert.equal(model.signal(`register.q${half}${stage}`,.82),0);
+});
+
+test('CD4015 propaga DATA desconocido por etapas y serializa su runtime',()=>{
+  const register={id:'register',type:'4015',params:{}},source=createModel([logic,clock,register]);
+  source.connectNet('logic.high','register.dataA');source.connectNet('logic.low','register.dataA');source.connect('clock.out','register.clockA');
+  source.signal('register.qA1',.001);
+  assert.equal(source.signal('register.qA1',.101),source.SIGNAL_X,'Sólo Q1 debe capturar DATA X en el primer flanco');
+  assert.equal(source.signal('register.qA2',.101),0);
+  assert.equal(source.signal('register.qA2',.201),source.SIGNAL_X,'El estado desconocido debe desplazarse como cualquier bit');
+
+  const snapshot=source.engine.exportRuntime('visual');assert.equal(snapshot.shift4015.length,1);assert.doesNotThrow(()=>JSON.stringify(snapshot));
+  const target=createModel([logic,clock,register]);target.connectNet('logic.high','register.dataA');target.connectNet('logic.low','register.dataA');target.connect('clock.out','register.clockA');target.engine.importRuntime(snapshot,'visual');
+  assert.equal(target.signal('register.qA1',.201),source.signal('register.qA1',.201));
+  assert.equal(target.signal('register.qA2',.201),source.signal('register.qA2',.201));
+});
+
+test('El cache por eventos del CD4015 coincide muestra a muestra con evaluación fresca',()=>{
+  const modules=[
+    {id:'data',type:'clock',params:{freq:113,shape:.37}},
+    {id:'clock',type:'clock',params:{freq:317,shape:.5}},
+    {id:'register',type:'4015',params:{}}
+  ],cables=[['data.out','register.dataA'],['clock.out','register.clockA']],cached=createModel(modules,{eventCaching:true}),fresh=createModel(modules,{eventCaching:false});
+  connectAll(cached,cables);connectAll(fresh,cables);
+  for(let sample=0;sample<=4800;sample++){
+    const time=sample/48000;
+    for(let stage=1;stage<=4;stage++)assertEquivalentSignal(cached.signal(`register.qA${stage}`,time),fresh.signal(`register.qA${stage}`,time),`CD4015 Q${stage} @ ${sample}`);
+  }
+  assert.ok(cached.engine.performanceSnapshot().eventCacheHits>0,'El registro debe reutilizar intervalos sin eventos');
+});
+
+test('El patch Rungler realimenta dos osciladores y produce un CV escalonado reproducible',()=>{
+  const template=createRunglerTemplate(),cached=createModel(template.builder.modules,{eventCaching:true}),fresh=createModel(template.builder.modules,{eventCaching:false});connectAll(cached,template.userCables);connectAll(fresh,template.userCables);
+  const levels=new Set();
+  for(let sample=0;sample<=1000;sample++){
+    const time=sample/2000,cachedValue=cached.signal('u4.out',time),freshValue=fresh.signal('u4.out',time);assertEquivalentSignal(cachedValue,freshValue,`Rungler DAC @ ${sample}`);
+    levels.add(Number(cachedValue.toFixed(6)));
+  }
+  assert.ok(levels.size>=4,`El Rungler debe recorrer varios escalones de CV, recibió ${[...levels]}`);
+  assert.ok(cached.engine.runtimeSnapshot().shift4015>0,'El template debe activar el runtime del CD4015');
+  assert.ok(cached.engine.performanceSnapshot().eventCacheHits>0,'La realimentación stateful debe conservar intervalos reutilizables');
+});
+
 test('CD4017 cuenta flancos, inhibe en HIGH, resetea en HIGH y genera Carry Out',()=>{
   const counter={id:'counter',type:'4017',params:{}};
   const model=createModel([logic,clock,counter]);
@@ -554,6 +694,18 @@ test('CD4017 conserva el mismo paso en los contextos visual y de audio',()=>{
     assert.equal(activeStep('visual',frameTime),activeStep('audio',frameTime),`frame ${frame}`);
     previousSample=lastSample;
   }
+});
+
+test('CD4040 en Clock Enable congela el CD4017 durante HIGH sin depender del orden visual',()=>{
+  const frequency=2.585567120622569,modules=[
+    {id:'clock',type:'clock',params:{freq:frequency,shape:.5,lfoMode:true}},
+    {id:'divider',type:'4040',params:{}},{id:'counter',type:'4017',params:{}}
+  ],model=createModel(modules);model.connect('clock.out','divider.clock');model.connect('clock.out','counter.clock');model.connect('divider.q2','counter.clockEnable');
+  const activeStep=time=>{for(let step=0;step<10;step++)if(model.signal(`counter.q${step}`,time)===1)return step;return -1;};
+  const frames=[];for(let frame=0;frame<=96;frame++){const time=frame/60,enable=model.signal('divider.q2',time),step=activeStep(time);frames.push({time,enable,step});}
+  const inhibited=frames.filter(frame=>frame.time>=.6&&frame.time<=1.3);assert.ok(inhibited.every(frame=>frame.enable===1),'Q2 debe permanecer HIGH durante toda la ventana de inhibit');assert.ok(inhibited.every(frame=>frame.step===1),'El 4017 debe conservar Q1 mientras Clock Enable esté HIGH');
+  const resumed=frames.find(frame=>frame.time>=1.55);assert.equal(resumed.enable,0);assert.equal(resumed.step,2,'Al volver Clock Enable a LOW debe contar el siguiente flanco ascendente');
+  const exported=model.engine.exportRuntime('visual'),dividerRuntime=exported.counter4040.find(([id])=>id==='divider')?.[1];assert.ok(dividerRuntime);assert.ok(!('history' in dividerRuntime),'El historial auxiliar no debe salir del motor');
 });
 
 test('El runtime lógico puede serializarse y restaurarse en el contexto de audio',()=>{
@@ -720,6 +872,27 @@ test('Los selectores del CD4051 usan umbral lógico y una red Z cae al pull-down
   assert.equal(model.signal('mux.common',.02),1,'Una red Z conectada a SELECT usa el estado LOW por defecto');
 });
 
+test('CD4051 conmuta el Reset realimentado de un CD4017 a frecuencia de audio sin recalcular canales aislados',()=>{
+  const modules=[
+    {id:'slowClock',type:'clock',params:{freq:1.8415000000000004,shape:.5,lfoMode:true}},
+    {id:'divider',type:'4040',params:{}},
+    {id:'mixer',type:'audioMixer',params:{gain1:.8,gain2:.68,gain3:.56,gain4:.44,gain5:.34,gain6:.26}},
+    {id:'counter',type:'4017',params:{}},{id:'mux',type:'4051',params:{}},
+    {id:'audioClock',type:'clock',params:{freq:1725.0416666666672,shape:.5,lfoMode:false}}
+  ],cables=[
+    ['slowClock.out','divider.clock'],['audioClock.out','counter.clock'],
+    ...Array.from({length:8},(_,channel)=>[`counter.q${channel+1}`,`mux.ch${channel}`]),
+    ['mux.common','counter.reset'],['divider.q2','mux.selectA'],['divider.q3','mux.selectB'],['divider.q4','mux.selectC'],['counter.q0','mixer.in1']
+  ],renderer=createAudioRenderer(modules,cables),output=new Float32Array(48000);
+  renderer.renderBlock(output,0,48000);
+  const earlyChanges=output.slice(0,36000).reduce((sum,value,index,array)=>sum+(index>0&&value!==array[index-1]?1:0),0);
+  const totalChanges=output.reduce((sum,value,index,array)=>sum+(index>0&&value!==array[index-1]?1:0),0),stats=renderer.performanceSnapshot();
+  assert.equal(earlyChanges,0,'Con Q1 seleccionado, el reset asíncrono debe volver a Q0 dentro del mismo evento lógico');
+  assert.ok(totalChanges>=300&&totalChanges<=340,`Al seleccionar Q2 debe oírse aproximadamente clock ÷2: ${totalChanges} transiciones`);
+  assert.ok(stats.bridgeControlComputes<32,`A/B/C/Inhibit sólo deben recalcularse al cambiar: ${stats.bridgeControlComputes}`);
+  assert.ok(stats.signalSolves<24000&&stats.driveComputes<24000,`El lazo debe conservar margen de tiempo real: ${stats.signalSolves}/${stats.driveComputes}`);
+});
+
 test('CD4051 propaga clocks por la ruta seleccionada en ambos sentidos',()=>{
   const divider={id:'divider',type:'4040',params:{}},mux={id:'mux',type:'4051',params:{}};
   const forward=createModel([clock,divider,mux]);
@@ -768,6 +941,29 @@ test('Mixer CV suma ocho entradas atenuadas y el mixer de audio mezcla en bipola
   assert.equal(model.signal('audio.out',.01),0);
 });
 
+test('Matrix Mixer 4×4 mantiene dieciséis envíos independientes para CV y audio bipolar',()=>{
+  const defaults=Object.fromEntries(Array.from({length:4},(_,input)=>Array.from({length:4},(_,output)=>[`gain${input+1}${output+1}`,0])).flat()),matrix={id:'matrix',type:'matrixMixer',params:{...defaults,gain11:.5,gain21:.5,gain12:1}},model=createModel([logic,clock,matrix]);
+  model.connect('logic.high','matrix.in1');model.connect('logic.high','matrix.in2');model.connect('clock.out','matrix.in3');
+  assert.equal(model.signal('matrix.out1',.01),1,'Dos envíos de 50 % deben completar la escala de OUT 1');
+  assert.equal(model.signal('matrix.out2',.01),1,'OUT 2 debe recibir solamente IN 1');
+  assert.equal(model.signal('matrix.out3',.01),0,'Una salida sin envíos debe quedar en cero');
+  assert.equal(model.freqOfOutput('matrix.out1'),0);assert.equal(model.freqOfOutput('matrix.out3'),0);
+  model.modules[2].params.gain31=1;model.engine.invalidateSamples();
+  assert.equal(model.freqOfOutput('matrix.out1'),10,'La frecuencia debe recorrer sólo cruces con nivel mayor que cero');
+
+  const audio={id:'audio',type:'audioMixer',params:{gain1:1,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}},audioMatrix={id:'matrix',type:'matrixMixer',params:{...defaults,gain11:.25}},audioModel=createModel([clock,audioMatrix,audio]);audioModel.connect('clock.out','matrix.in1');audioModel.connect('matrix.out1','audio.in1');
+  const high=audioModel.signal('audio.out',.01),low=audioModel.signal('audio.out',.06);assert.ok(high>0&&low<0);assert.ok(Math.abs(high+low)<1e-12,'La atenuación de matriz no debe introducir offset al audio bipolar');
+});
+
+test('Matrix Mixer resuelve feedback pasivo estable y propaga X sólo por cruces activos',()=>{
+  const defaults=Object.fromEntries(Array.from({length:4},(_,input)=>Array.from({length:4},(_,output)=>[`gain${input+1}${output+1}`,0])).flat()),feedback=createModel([logic,{id:'matrix',type:'matrixMixer',params:{...defaults,gain11:.25,gain21:.25}}]);feedback.connect('matrix.out1','matrix.in1');feedback.connect('logic.high','matrix.in2');
+  const value=feedback.signal('matrix.out1',0);assert.ok(Math.abs(value-1/3)<1e-8,`Feedback esperado 1/3, recibido ${value}`);assert.equal(feedback.engine.diagnostics().status,'stable-feedback');
+
+  const unknown=createModel([logic,{id:'matrix',type:'matrixMixer',params:{...defaults,gain11:1}}]);unknown.connectNet('logic.high','matrix.in1');unknown.connectNet('logic.low','matrix.in1');
+  assert.equal(unknown.signal('matrix.out1',0),unknown.SIGNAL_X);
+  unknown.modules[1].params.gain11=0;unknown.engine.invalidateSamples();assert.equal(unknown.signal('matrix.out1',.01),0,'Un cruce cerrado al 0 % debe aislar su entrada desconocida');
+});
+
 test('AudioRenderer genera bloques fuera del DOM y respeta pausa y parámetros',()=>{
   const modules=[
     {id:'clock',type:'clock',params:{freq:100,shape:.5}},
@@ -783,8 +979,8 @@ test('AudioRenderer genera bloques fuera del DOM y respeta pausa y parámetros',
 
 test('AudioWorklet mantiene un adaptador pequeño y ScriptProcessor queda sólo como fallback',()=>{
   assert.match(audioWorkletSource,/registerProcessor\('lunetta-audio',LunettaAudioProcessor\)/);
-  assert.ok(audioWorkletSource.includes("import './signal-engine.js'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js'"));
-  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=1')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
+  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=9'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js'"));
+  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=2')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
   assert.ok(appSource.includes('createLegacyAudioProcessor()'),'La transición debe conservar fallback para orígenes sin AudioWorklet');
   assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime:visualRuntimeAt(time)'),'El Worklet debe iniciar con el runtime visual sincronizado');
   for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),`Falta manejar ${message} en el Worklet`);
@@ -846,6 +1042,81 @@ test('El arranque restaura el último template seleccionado y usa base como fall
   assert.ok(appSource.includes("const selectedTemplateStorageKey='lunetta-selected-template-v1'"));
   assert.ok(appSource.includes("remembered=readSelectedTemplate(),name=templates.some(template=>template.name===remembered)?remembered:templates.some(template=>template.name==='base')?'base'"));
   assert.ok(appSource.includes('ensureDefaultTemplates();loadStartupTemplate()'),'La siembra debe ocurrir antes de restaurar el template seleccionado');
+});
+
+test('La biblioteca default contiene ocho patches educativos progresivos más Rungler',()=>{
+  const templates=createCanonicalTemplates(),names=templates.map(template=>template.name);
+  assert.deepEqual(names,['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','ByteBeat','Rungler']);
+  for(const template of templates){
+    const model=createModel(template.builder.modules),occupied=new Set();
+    for(const [from,to] of template.userCables){
+      const source=model.engine.portInfo(from),target=model.engine.portInfo(to);assert.ok(source,`${template.name}: puerto inexistente ${from}`);assert.ok(target,`${template.name}: puerto inexistente ${to}`);
+      assert.ok(['output','io'].includes(source.direction),`${template.name}: origen inválido ${from}`);assert.ok(['input','io'].includes(target.direction),`${template.name}: destino inválido ${to}`);
+      for(const claimed of [to,...(source.direction==='io'?[from]:[])]){assert.ok(!occupied.has(claimed),`${template.name}: jack ocupado dos veces ${claimed}`);occupied.add(claimed);}
+    }
+    connectAll(model,template.userCables);
+    for(const target of template.scopeTargets)assert.ok(model.engine.portInfo(target),`${template.name}: señal de analizador inexistente ${target}`);
+  }
+
+  const first=createModel(templates[1].builder.modules);connectAll(first,templates[1].userCables);assert.equal(first.signal('u2.high',0),1);assert.equal(first.signal('u2.low',0),0);assert.equal(first.signal('u1.out',.02),1);assert.equal(first.signal('u1.out',.2),0);
+  const divisions=createModel(templates[2].builder.modules);connectAll(divisions,templates[2].userCables);assert.equal(divisions.freqOfOutput('u2.q1'),64);assert.equal(divisions.freqOfOutput('u2.q5'),4);
+  const sequencer=createModel(templates[3].builder.modules);connectAll(sequencer,templates[3].userCables);assert.equal(sequencer.signal('u5.out',.01),1,'Q0 seleccionado debe dejar pasar el pulso de clock');assert.equal(sequencer.signal('u5.out',.11),0,'AND debe recortar el gate al ancho del clock');assert.equal(sequencer.signal('u4.out',.21),0,'Q1 desactivado no debe entrar al DIODE OR');
+  const selector=createModel(templates[4].builder.modules);connectAll(selector,templates[4].userCables);assertEquivalentSignal(selector.signal('u4.common',.01),selector.signal('u3.osc1',.01),'4051 debe comenzar en canal 0');assertEquivalentSignal(selector.signal('u4.common',.07),selector.signal('u3.osc2',.07),'El primer bit debe seleccionar canal 1');
+  const matrix=createModel(templates[5].builder.modules);connectAll(matrix,templates[5].userCables);assert.equal(matrix.signal('u4.out1',.01),0);assert.equal(matrix.signal('u4.out1',.05),2/3,'La primera ruta debe abrirse con Q1 y conservar la normalización resistiva');assert.equal(matrix.signal('u4.out4',.05),1/3);assert.equal(matrix.signal('u4.out2',.13),1/3,'La permutación de switches debe llevar Q2 a IN 3');assert.equal(matrix.signal('u4.out3',.13),2/3);
+});
+
+test('Melodías 5ta y ritmitos conserva el reset variable y sus dos voces disparadas',()=>{
+  const template=createCanonicalTemplates().find(item=>item.name==='melodias 5ta y ritmitos'),types=template.builder.modules.map(module=>module.type);
+  for(const type of ['clock','4040','audioMixer','4017','4051','40106','4093','gateTrigger','not'])assert.ok(types.includes(type),`Falta ${type} en melodias 5ta y ritmitos`);
+  const expectedMuxRoutes=[['u4.q1','u7.ch0'],['u4.q2','u7.ch1'],['u4.q3','u7.ch2'],['u4.q4','u7.ch3'],['u4.q7','u7.ch4'],['u4.q6','u7.ch5'],['u4.q9','u7.ch6'],['u4.q8','u7.ch7']];
+  for(const route of expectedMuxRoutes)assert.ok(template.userCables.some(cable=>cable[0]===route[0]&&cable[1]===route[1]),`Falta la ruta ${route.join(' → ')}`);
+  assert.ok(template.userCables.some(cable=>cable[0]==='u7.common'&&cable[1]==='u4.reset'),'COMMON del 4051 debe controlar Reset del 4017');
+  assert.ok(template.userCables.some(cable=>cable[0]==='u15.out1'&&cable[1]==='u14.gateA'),'La primera rama debe disparar la voz A');
+  assert.ok(template.userCables.some(cable=>cable[0]==='u16.out'&&cable[1]==='u15.in2')&&template.userCables.some(cable=>cable[0]==='u15.out2'&&cable[1]==='u14.gateB'),'La segunda rama invertida debe disparar la voz B');
+  assert.equal(template.userCables.length,22);assert.equal(template.scopeTarget,'u14.oscB');assert.equal(template.builder.nextModule,17);
+});
+
+test('Sabroso conserva sus combinaciones rítmicas y la automodulación del 4093',()=>{
+  const template=createCanonicalTemplates().find(item=>item.name==='sabroso'),types=template.builder.modules.map(module=>module.type);
+  for(const type of ['clock','4040','audioMixer','xor','gateTrigger','4093','not'])assert.ok(types.includes(type),`Falta ${type} en sabroso`);
+  const expectedRoutes=[
+    ['u2.q1','u5.a'],['u2.q3','u5.b'],['u5.out','u6.in1'],['u6.out1','u7.gateA'],
+    ['u2.q2','u8.in'],['u8.out','u6.in2'],['u6.out2','u7.gateD'],
+    ['u2.q4','u7.gateC'],['u7.oscB','u7.cvA']
+  ];
+  for(const route of expectedRoutes)assert.ok(template.userCables.some(cable=>cable[0]===route[0]&&cable[1]===route[1]),`Falta la ruta ${route.join(' → ')}`);
+  assert.equal(template.userCables.length,13);assert.equal(template.scopeTarget,'u2.q5');assert.equal(template.builder.nextModule,11);
+});
+
+test('ByteBeat transforma diez bits de tiempo en un byte lógico audible',()=>{
+  const template=createCanonicalTemplates().find(item=>item.name==='ByteBeat'),types=template.builder.modules.map(module=>module.type);
+  assert.equal(types.filter(type=>type==='xor').length,5);assert.equal(types.filter(type=>type==='and').length,2);
+  for(const type of ['clock','4040','or','not','r2rDac','leds','audioMixer'])assert.ok(types.includes(type),`Falta ${type} en ByteBeat`);
+  const expectedExpressions=[
+    ['u2.q8','u3.a'],['u2.q10','u3.b'],['u2.q7','u4.a'],['u2.q9','u4.b'],
+    ['u2.q6','u5.a'],['u2.q8','u5.b'],['u2.q5','u6.a'],['u2.q7','u6.b'],
+    ['u2.q4','u7.a'],['u2.q9','u7.b'],['u2.q3','u8.a'],['u2.q6','u8.b'],
+    ['u2.q8','u9.in'],['u2.q2','u10.a'],['u9.out','u10.b'],['u2.q1','u11.a'],['u2.q5','u11.b']
+  ];
+  for(const route of expectedExpressions)assert.ok(template.userCables.some(cable=>cable[0]===route[0]&&cable[1]===route[1]),`Falta la expresión ${route.join(' → ')}`);
+  const bitSources=['u11.out','u10.out','u8.out','u7.out','u6.out','u5.out','u4.out','u3.out'];
+  for(let bit=0;bit<8;bit++){
+    assert.ok(template.userCables.some(cable=>cable[0]===bitSources[bit]&&cable[1]===`u12.b${bit}`),`Falta B${bit} del DAC`);
+    assert.ok(template.userCables.some(cable=>cable[0]===bitSources[bit]&&cable[1]===`u13.in${8-bit}`),`Falta B${bit} en el monitor LED`);
+  }
+  const model=createModel(template.builder.modules);connectAll(model,template.userCables);const codes=new Set();
+  for(let step=0;step<1024;step++){const value=model.signal('u12.out',(step+.75)/1800);assert.ok(typeof value==='number'&&value>=0&&value<=1,`Código inválido en t=${step}: ${value}`);codes.add(Math.round(value*255));}
+  assert.ok(codes.size>=128,`El algoritmo debe producir una paleta amplia de bytes, recibió ${codes.size}`);
+  assert.equal(template.userCables.length,35);assert.equal(template.scopeTarget,'u12.out');assert.equal(template.builder.nextModule,15);
+});
+
+test('Rungler conserva su registro encadenado y feedback CV como ejemplo más complejo',()=>{
+  const template=createRunglerTemplate(),types=template.builder.modules.map(module=>module.type);
+  for(const type of ['40106','xor','4015','r2rDac','buffer','attenuator','leds','audioMixer'])assert.ok(types.includes(type),`Falta ${type} en Rungler`);
+  assert.ok(template.userCables.some(cable=>cable[0]==='u3.qA4'&&cable[1]==='u3.dataB'),'Las dos mitades del 4015 deben estar encadenadas');
+  assert.ok(template.userCables.some(cable=>cable[0]==='u3.qB4'&&cable[1]==='u5.in3'),'El último bit debe volver al XOR mediante el buffer');
+  assert.ok(template.userCables.some(cable=>cable[0]==='u6.out1'&&cable[1]==='u1.cv1')&&template.userCables.some(cable=>cable[0]==='u6.out2'&&cable[1]==='u1.cv2'),'El DAC debe realimentar ambos osciladores con niveles independientes');
+  assert.equal(template.scopeTargets.length,6);assert.equal(template.name,'Rungler');
 });
 
 test('El builder usa un canvas libre y protoboards repetidas sólo como fondo',()=>{
@@ -918,11 +1189,15 @@ test('Templates se exportan en JSON versionado y se importan sin sobrescribir no
   assert.ok(appSource.includes("reserved.add(name);imported.push(name)"),'Cada nombre importado debe reservarse para evitar colisiones dentro del mismo archivo');
 });
 
-test('Base es de solo lectura y los demás templates admiten escritura y borrado',()=>{
-  assert.ok(appSource.includes("function isBaseTemplate(name){return String(name||'').trim().toLowerCase()==='base';}"));
-  assert.ok(appSource.includes("if(isBaseTemplate(name)){announce('Base es de solo lectura. Escribí otro nombre y usá GUARDAR COMO.')"),'Guardar cambios debe rechazar base');
-  assert.ok(appSource.includes("if(isBaseTemplate(name)){announce('El nombre “base” está reservado"),'Guardar como no debe sobrescribir base');
-  assert.ok(appSource.includes("if(isBaseTemplate(name)){resetTemplateDeleteConfirmation()"),'El borrado debe proteger base incluso si se invoca programáticamente');
+test('Todos los templates default son canónicos y obligan a Guardar como',()=>{
+  assert.ok(appSource.includes("const canonicalTemplateNames=['base','01 · Primer pulso'"));
+  assert.ok(appSource.includes('function isDefaultTemplate(name)'));
+  assert.ok(appSource.includes('readTemplates().filter(template=>!isDefaultTemplate(template.name))'),'La siembra debe reemplazar defaults alterados y conservar sólo templates propios');
+  assert.ok(appSource.includes('writeTemplates([...defaultTemplates(),...customTemplates])'),'La biblioteca canónica debe conservar su orden');
+  assert.ok(appSource.includes('if(isDefaultTemplate(name)){announce(`“${name}” es un template default de solo lectura.'),'Guardar cambios debe rechazar cualquier default');
+  assert.ok(appSource.includes('if(isDefaultTemplate(name)){announce(`El nombre “${name}” está reservado'),'Guardar como no debe sobrescribir un default');
+  assert.ok(appSource.includes('if(isDefaultTemplate(name)){resetTemplateDeleteConfirmation()'),'El borrado debe proteger defaults incluso si se invoca programáticamente');
+  assert.ok(appSource.includes("isDefaultTemplate(template.name)?' · SOLO LECTURA':''"));
   assert.ok(appSource.includes("save.disabled=!exists||readOnly"));
   assert.ok(appSource.includes("remove.disabled=!select?.value||protectedSelection"));
   assert.ok(indexSource.includes('id="saveAsTemplateBtn"'),'Guardar como debe permanecer disponible para derivar un template editable');
@@ -939,6 +1214,35 @@ test('La UI acepta jacks I/O como origen y destino de cables de red',()=>{
   assert.ok(appSource.includes("builderJack(module,'common','COMMON I/O','io',true)"),'COMMON del CD4051 debe ser un único jack I/O');
   assert.ok(appSource.includes("[`ch${index}`,`I/O ${index}`,'io']"),'Los ocho canales del CD4051 deben renderizarse como I/O');
   assert.ok(!appSource.includes('commonOut')&&!appSource.includes('commonIn'),'La UI no debe conservar puertos duplicados del antiguo CD4051');
+  for(const [port,label] of [['selectA','SELECT A'],['selectB','SELECT B'],['selectC','SELECT C'],['inhibit','INHIBIT']])assert.ok(appSource.includes(`['${port}','${label}']`),`${label} debe quedar en la columna izquierda`);
+  assert.ok(appSource.includes('const right=Array.from({length:8}'),'Los ocho canales I/O deben formar la columna derecha');
+  assert.ok(!appSource.includes('CANAL SELECCIONADO ↔ COMMON · INHIBIT HIGH = Z'),'La leyenda redundante debe desaparecer');
+  const commonRule=stylesSource.match(/\.mux-common-io\{([^}]*)\}/)?.[1]||'';assert.ok(commonRule&&!commonRule.includes('border-top'),'Common I/O no debe conservar el separador superior');
+});
+
+test('La UI ofrece el CD4015 dual como chip DIP con seis entradas y ocho salidas',()=>{
+  assert.ok(appSource.includes("'4015':{label:'CD4015 · DUAL 4-BIT SHIFT REGISTER'"),'El CD4015 debe estar disponible en la paleta');
+  assert.ok(appSource.includes("builderDipCore(module,'CD4015BE','DUAL 4-BIT SHIFT REGISTER'"),'El módulo debe usar la vista DIP común');
+  for(const port of ['dataA','clockA','resetA','dataB','clockB','resetB'])assert.ok(appSource.includes(`['${port}'`),`Falta renderizar ${port}`);
+  for(const half of ['A','B'])for(let stage=1;stage<=4;stage++)assert.ok(appSource.includes("['A','B'].flatMap")&&engineSource.includes('`q${register}${i+1}`'),`Falta salida Q${half}${stage}`);
+  assert.match(stylesSource,/\.builder-dip-chip\.tone-4015\{[^}]*height:180px[^}]*background:#47415f/);
+});
+
+test('La UI ofrece un DAC R-2R de ocho bits con MSB, LSB y salida CV',()=>{
+  assert.ok(appSource.includes("r2rDac:{label:'8-BIT R-2R DAC'"));
+  assert.ok(appSource.includes('function builderR2rDac(module)'));
+  assert.ok(appSource.includes("builderJack(module,'out','CV OUT · 0…1','output'"));
+  assert.ok(appSource.includes("bit===7?'MSB':bit===0?'LSB'"));
+  assert.match(stylesSource,/\.r2r-grid\{display:grid;grid-template-columns:repeat\(8,1fr\)/);
+});
+
+test('La UI ofrece Matrix Mixer y Switch Matrix como módulos 4×4 diferenciados',()=>{
+  assert.ok(appSource.includes("matrixMixer:{label:'MATRIX MIXER · 4×4'"));assert.ok(appSource.includes('function builderMatrixMixer(module)'));
+  assert.ok(appSource.includes('Array.from({length:4},(_,outputIndex)=>builderKnob(module,`gain${input}${outputIndex+1}`'));
+  assert.match(stylesSource,/\.matrix-mixer-levels\{display:grid;grid-template-columns:repeat\(4,1fr\)/);
+  assert.ok(appSource.includes("switchMatrix:{label:'SWITCH MATRIX · 4×4'"));assert.ok(appSource.includes('function builderSwitchMatrix(module)'));
+  assert.ok(appSource.includes('data-switch-matrix-param="${param}"'));assert.ok(appSource.includes('function bindSwitchMatrixCell(button)'));
+  assert.match(stylesSource,/\.switch-matrix-cells\{display:grid;grid-template-columns:repeat\(4,1fr\)/);
 });
 
 test('La UI ofrece el buffer 4×4 con cuatro entradas y dieciséis salidas',()=>{
