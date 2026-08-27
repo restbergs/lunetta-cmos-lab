@@ -2,7 +2,7 @@ const state = {
   masterLevel:.58,audio:false,simulationPaused:false,pausedSimulationTime:0,
   selected:null,userCables:[],selectedCable:null,scopeTarget:'silence',scopeTargets:[],templateName:null,
   scopeTimeDiv:.05,scopeWidth:470,scopeHeight:225,scopeX:null,scopeY:null,
-  ctx:null,processor:null,gain:null,audioBackend:null,audioStarting:false,audioReady:false,audioTimeOffset:0,audioRevision:0
+  ctx:null,processor:null,gain:null,audioBackend:null,audioStarting:false,audioReady:false,audioTimeOffset:0,audioRevision:0,audioDiagnostics:null,audioDiagnosticPeakMs:0
 };
 
 const wireColors=['#e65c44','#2f92c9','#7ba64e','#ad65b6','#e5a738','#4fa69b','#d94d83','#6f86d8','#d47737','#3f9c68'];
@@ -315,6 +315,7 @@ function allCables(){
   return state.userCables.map((x,i)=>({from:x[0],to:x[1],index:i}));
 }
 const {SignalEngine,isHighImpedance,isUnknown: isUnknownSignal,signalNumber,logicLevel,portDefinitions}=globalThis.LunettaSignalEngine;
+const {AudioDiagnosticsAccumulator}=globalThis.LunettaAudioRenderer;
 const signalEngine=new SignalEngine();
 const divider4040PortPattern=/^q(?:10|[1-9])$/;
 const logicGateTypes=new Set(['and','or','not','nand','xor']);
@@ -779,23 +780,60 @@ function updateSimulationTransport(){
 }
 function pauseSimulation(){
   if(state.simulationPaused)return;
-  state.pausedSimulationTime=simulationTime();state.simulationPaused=true;visualOutputFrames.length=0;postAudioMessage({type:'pause',paused:true});updateSimulationTransport();
+  state.pausedSimulationTime=simulationTime();state.simulationPaused=true;visualOutputFrames.length=0;postAudioMessage({type:'pause',paused:true});updateSimulationTransport();updateAudioDiagnosticsPanel();
   announce(`Simulación pausada en ${state.pausedSimulationTime.toFixed(3)} s.`);
 }
 function continueSimulation(){
   if(!state.simulationPaused)return;
-  simulationEpoch=performance.now()/1000-state.pausedSimulationTime;state.simulationPaused=false;alignAudioTimeline();updateSimulationTransport();announce('Simulación reanudada desde el mismo instante.');
+  simulationEpoch=performance.now()/1000-state.pausedSimulationTime;state.simulationPaused=false;alignAudioTimeline();updateSimulationTransport();updateAudioDiagnosticsPanel();announce('Simulación reanudada desde el mismo instante.');
 }
 function resetSimulation({announceResult=true}={}){
   simulationEpoch=performance.now()/1000;state.pausedSimulationTime=0;resetSignalRuntime();resetLogicAnalyzer();clearMomentaryButtonRuntime();releaseMomentaryControls();visualOutputFrames.length=0;alignAudioTimeline();updateSimulationTransport();
   if(announceResult)announce(`Simulación reiniciada en fase cero${state.simulationPaused?' y mantenida en pausa':''}.`);
 }
+function formatAudioDiagnosticNumber(value){
+  const number=Number(value)||0;if(number>=1000000)return (number/1000000).toFixed(1)+'M';if(number>=1000)return (number/1000).toFixed(1)+'k';return String(Math.round(number));
+}
+function updateAudioDiagnosticsPanel(){
+  const metrics=state.audioDiagnostics,engine=metrics?.engine||{},context=state.ctx,budget=Number(metrics?.budgetMs)||0,peakMs=Number(state.audioDiagnosticPeakMs)||0,peakLoad=budget?peakMs/budget*100:0;
+  let status='SIN AUDIO',tone='idle';
+  if(state.audioStarting){status='INICIANDO';tone='pending';}
+  else if(state.audio){
+    if(state.simulationPaused){status='SIM PAUSADA';tone='idle';}
+    else if(state.audioBackend==='worklet'&&!state.audioReady){status='ESPERANDO WORKLET';tone='pending';}
+    else if(!metrics){status='MIDIENDO';tone='pending';}
+    else if(metrics.overBudgetBlocks>0||metrics.peakLoadPercent>=100||peakLoad>=100){status='PICO > BUDGET';tone='danger';}
+    else if(metrics.peakLoadPercent>=70||peakLoad>=70){status='CARGA ALTA';tone='warning';}
+    else{status='TIEMPO REAL OK';tone='ok';}
+  }
+  const host=$('.audio-diagnostics'),statusEl=$('#audioDiagStatus'),led=$('#audioDiagLed');if(host)host.dataset.tone=tone;if(statusEl)statusEl.textContent=status;if(led)led.className='audio-diag-led '+tone;
+  const write=(selector,value)=>{const element=$(selector);if(element)element.textContent=value;};
+  write('#audioDiagBackend',state.audioBackend?state.audioBackend.toUpperCase()+(state.audioReady?' · READY':''):'—');
+  const latency=context?((Number(context.baseLatency)||0)+(Number(context.outputLatency)||0))*1000:0;
+  write('#audioDiagDevice',context?Math.round(context.sampleRate/100)/10+' kHz · '+latency.toFixed(1)+' ms':'—');
+  write('#audioDiagBudget',metrics?metrics.quantumFrames+' fr · '+metrics.budgetMs.toFixed(2)+' ms':'—');
+  write('#audioDiagRender',metrics?metrics.averageRenderMs.toFixed(3)+' / '+metrics.maxRenderMs.toFixed(3)+' ms':'—');
+  write('#audioDiagPeak',metrics?peakMs.toFixed(3)+' ms · '+peakLoad.toFixed(1)+' %':'—');
+  write('#audioDiagOverruns',metrics?metrics.overBudgetBlocks+' / '+metrics.blockCount+' · '+metrics.overBudgetPercent.toFixed(2)+' %':'—');
+  write('#audioDiagSolves',metrics?formatAudioDiagnosticNumber(engine.signalSolves)+' / '+formatAudioDiagnosticNumber(engine.driveComputes):'—');
+  write('#audioDiagCache',metrics?formatAudioDiagnosticNumber(engine.eventCacheHits)+' / '+formatAudioDiagnosticNumber(engine.bridgeControlComputes):'—');
+  write('#audioDiagFeedback',metrics?formatAudioDiagnosticNumber(engine.feedbackIterations)+' / '+formatAudioDiagnosticNumber(engine.unstableSolves):'—');
+  const reset=$('#resetAudioDiagBtn');if(reset)reset.disabled=!state.audio;
+}
+function receiveAudioDiagnostics(metrics){
+  if(!metrics||typeof metrics!=='object')return;
+  state.audioDiagnostics=metrics;state.audioDiagnosticPeakMs=Math.max(state.audioDiagnosticPeakMs,Number(metrics.maxRenderMs)||0);updateAudioDiagnosticsPanel();
+}
+function resetAudioDiagnostics({notifyWorklet=true}={}){
+  state.audioDiagnostics=null;state.audioDiagnosticPeakMs=0;if(notifyWorklet)postAudioMessage({type:'resetDiagnostics'});updateAudioDiagnosticsPanel();
+}
 function createLegacyAudioProcessor(){
-  const proc=state.ctx.createScriptProcessor(1024,0,1);
+  const proc=state.ctx.createScriptProcessor(1024,0,1),diagnostics=new AudioDiagnosticsAccumulator();signalEngine.performanceSnapshot({reset:true});
   proc.onaudioprocess=e=>{
     const out=e.outputBuffer.getChannelData(0);if(state.simulationPaused){out.fill(0);return;}
-    const sr=e.outputBuffer.sampleRate,contextBase=Number.isFinite(e.playbackTime)?e.playbackTime:state.ctx.currentTime,base=contextBase+state.audioTimeOffset;
+    const sr=e.outputBuffer.sampleRate,contextBase=Number.isFinite(e.playbackTime)?e.playbackTime:state.ctx.currentTime,base=contextBase+state.audioTimeOffset,startedAt=performance.now();
     withSignalContext('audio',()=>{for(let i=0;i<out.length;i++){ const t=base+i/sr; out[i]=audioBusSignal(t); }});
+    diagnostics.record(performance.now()-startedAt,out.length,sr);if(diagnostics.shouldReport())receiveAudioDiagnostics(diagnostics.snapshot(signalEngine.performanceSnapshot({reset:true}),{reset:true}));
   };
   proc.connect(state.gain);state.processor=proc;state.audioBackend='legacy';alignAudioTimeline();return proc;
 }
@@ -804,12 +842,12 @@ async function startAudio(){
   try{
     if(state.ctx){alignAudioTimeline();await state.ctx.resume();state.audio=true;updateAudioBtn();return;}
     const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw new Error('Web Audio no está disponible en este navegador');
-    state.ctx=new AC();state.gain=state.ctx.createGain();state.gain.gain.value=.22*Math.max(0,Math.min(1,Number(state.masterLevel)||0));state.gain.connect(state.ctx.destination);let fallbackReason='';
+    resetAudioDiagnostics({notifyWorklet:false});state.ctx=new AC();state.gain=state.ctx.createGain();state.gain.gain.value=.22*Math.max(0,Math.min(1,Number(state.masterLevel)||0));state.gain.connect(state.ctx.destination);let fallbackReason='';
     try{
       if(!state.ctx.audioWorklet||typeof AudioWorkletNode==='undefined')throw new Error('AudioWorklet no está disponible en este origen');
-      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=2');
+      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=3');
       const processor=new AudioWorkletNode(state.ctx,'lunetta-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
-      processor.connect(state.gain);processor.port.onmessage=event=>{if(event.data?.type==='ready'){state.audioReady=true;updateAudioBtn();}else if(event.data?.type==='error')announce(`Error en AudioWorklet: ${event.data.message}.`);};
+      processor.connect(state.gain);processor.port.onmessage=event=>{if(event.data?.type==='ready'){state.audioReady=true;updateAudioBtn();}else if(event.data?.type==='diagnostics')receiveAudioDiagnostics(event.data.metrics);else if(event.data?.type==='error'){state.audioReady=false;updateAudioDiagnosticsPanel();announce(`Error en AudioWorklet: ${event.data.message}.`);}};
       state.processor=processor;state.audioBackend='worklet';state.audioReady=false;
       const time=simulationTime(),patch=audioPatchData();state.audioTimeOffset=time-state.ctx.currentTime;lastAudioPatchSignature=JSON.stringify(patch);
       processor.port.postMessage({type:'init',revision:state.audioRevision,timeOffset:state.audioTimeOffset,paused:state.simulationPaused,runtime:visualRuntimeAt(time),...patch});
@@ -819,7 +857,7 @@ async function startAudio(){
   finally{state.audioStarting=false;updateAudioBtn();}
 }
 function stopAudio(){ if(state.ctx) state.ctx.suspend(); state.audio=false;visualOutputFrames.length=0;updateAudioBtn(); }
-function updateAudioBtn(){ const b=$('#audioBtn'); b.classList.toggle('playing',state.audio);b.disabled=state.audioStarting;b.dataset.audioBackend=state.audioBackend||'none';b.dataset.audioReady=String(state.audioReady);b.innerHTML=`<span class="led"></span>${state.audio?'STOP AUDIO':state.audioStarting?'INICIANDO AUDIO':'PLAY AUDIO'}`;updateSimulationTransport();}
+function updateAudioBtn(){ const b=$('#audioBtn'); b.classList.toggle('playing',state.audio);b.disabled=state.audioStarting;b.dataset.audioBackend=state.audioBackend||'none';b.dataset.audioReady=String(state.audioReady);b.innerHTML=`<span class="led"></span>${state.audio?'STOP AUDIO':state.audioStarting?'INICIANDO AUDIO':'PLAY AUDIO'}`;updateSimulationTransport();updateAudioDiagnosticsPanel();}
 
 function portCenter(port){ const el=document.querySelector(`[data-port="${port}"]`); if(!el||!el.getClientRects().length)return null; const r=el.getBoundingClientRect(), wr=$('#workspace').getBoundingClientRect(); return {x:r.left+r.width/2-wr.left+$('#workspace').scrollLeft,y:r.top+r.height/2-wr.top+$('#workspace').scrollTop}; }
 function workspacePoint(clientX,clientY){ const wr=$('#workspace').getBoundingClientRect(); return {x:clientX-wr.left+$('#workspace').scrollLeft,y:clientY-wr.top+$('#workspace').scrollTop}; }
@@ -1061,6 +1099,7 @@ function bindInteractiveElements(root=document){
 }
 
 $('#audioBtn').addEventListener('click',()=>state.audio?stopAudio():startAudio());
+$('#resetAudioDiagBtn').addEventListener('click',()=>{resetAudioDiagnostics();announce('Pico y ventana de diagnóstico de audio reiniciados.');});
 $('#pauseSimBtn').addEventListener('click',pauseSimulation);$('#continueSimBtn').addEventListener('click',continueSimulation);$('#resetSimBtn').addEventListener('click',()=>resetSimulation());
 $('#resetBtn').addEventListener('click',()=>resetLab());
 $('#undoBtn').addEventListener('click',undo);
@@ -1304,4 +1343,4 @@ function updateVisualOutputs(now){
 function animate(){
   const now=simulationTime();updateVisualOutputs(now);updateLogicAnalyzer(now);drawLogicAnalyzer(now);requestAnimationFrame(animate);
 }
-renderModulePalette();renderBuilder({redraw:false});bindInteractiveElements(document);ensureDefaultTemplates();loadStartupTemplate();updateUndoButton();updateSimulationTransport();animate();
+renderModulePalette();renderBuilder({redraw:false});bindInteractiveElements(document);ensureDefaultTemplates();loadStartupTemplate();updateUndoButton();updateAudioBtn();animate();

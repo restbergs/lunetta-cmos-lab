@@ -34,7 +34,7 @@ No hay módulos base escondidos: todo lo interactivo visible al iniciar pertenec
 `state` conserva solamente estado global:
 
 - `masterLevel`;
-- audio activo, backend `worklet`/`legacy` y objetos Web Audio;
+- audio activo, backend `worklet`/`legacy`, objetos Web Audio y última ventana de diagnóstico;
 - pausa y tiempo congelado de simulación;
 - selección de jack o cable;
 - `userCables`;
@@ -359,6 +359,8 @@ Web Audio genera bloques desde el mismo tiempo lógico mediante `audioTimeOffset
 
 El backend principal carga `lunetta-audio-worklet.js` con `audioWorklet.addModule()`. El Worklet posee su propio `AudioRenderer` y su propia instancia del motor; el hilo principal le envía patch completo cuando cambia la topología y parámetros compactos durante la interacción. Botones momentáneos y transporte usan mensajes separados. `GainNode` aplica volumen general y un suavizado corto fuera del renderer.
 
+`AudioDiagnosticsAccumulator` mide una vez por quantum el tiempo total de `renderBlock()`, lo compara con `frames / sampleRate` y agrega una ventana aproximada de un segundo. Sólo entonces el Worklet envía un mensaje `diagnostics`; nunca publica un mensaje por bloque ni instrumenta cada muestra. La ventana incluye carga media/máxima, bloques sobre presupuesto y un snapshot reiniciado de `signalSolves`, `driveComputes`, `eventCacheHits`, `bridgeControlComputes`, `feedbackIterations` y `unstableSolves`. El panel conserva además un pico local hasta que el usuario lo reinicia.
+
 Al iniciar o realinear audio, `visualRuntimeAt()` avanza la salida de audio visual al tiempo canónico, exporta su runtime y lo envía junto con el offset. Pausa, continuación y reset vuelven a sincronizarlo. Si el navegador/origen no ofrece AudioWorklet o `addModule()` falla, `createLegacyAudioProcessor()` conserva `ScriptProcessorNode` como fallback; ambos backends usan el mismo cache por eventos y la misma línea temporal.
 
 Para desarrollo, abrir mediante `http://localhost` o `http://127.0.0.1`; el bind del servidor puede seguir siendo `0.0.0.0`. Si se visita literalmente `http://0.0.0.0`, el navegador no expone AudioWorklet y la aplicación anuncia/usa el fallback. Un despliegue remoto necesita HTTPS.
@@ -510,6 +512,7 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - mezcla bipolar del Audio Mixer;
 - renderizado de bloques de audio independiente del DOM, pausa explícita y actualización de parámetros;
 - carga de AudioWorklet, mensajes de sincronización y fallback ScriptProcessor;
+- telemetría agregada por segundo para carga de render, overruns, caché, bridges y feedback;
 - selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
 - canvas global sin pertenencia de módulos a protoboards y normalización del layout anterior;
@@ -548,7 +551,7 @@ Después de cambios en UI:
 24. Agregar Matrix Mixer; rutear una entrada a dos outputs con niveles distintos y confirmar que otra columna permanezca independiente.
 25. Agregar Switch Matrix; cerrar un cruce, pasar un clock fila↔columna, abrirlo y confirmar `Z`; cerrar varios cruces y comprobar que forman la misma red.
 26. Recorrer en orden los diez ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `4017-en-cadena`, observar el traspaso del primer monitor al segundo y el reinicio conjunto; en `ByteBeat`, observar los ocho bits, la salida escalonada y el cambio de patrón al recablear una expresión; en `Rungler`, observar los ocho LEDs, varios niveles del DAC, modulación no periódica y audio. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
-27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
+27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Esperar una ventana y comprobar backend, rate, budget, render, pico, overruns y contadores en `DIAGNÓSTICO DE AUDIO`; reiniciar el pico. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
 28. Revisar errores de consola.
 
 ## Invariantes para cambios futuros

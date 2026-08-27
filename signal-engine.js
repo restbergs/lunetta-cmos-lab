@@ -119,7 +119,7 @@ class SignalEngine{
     this.modules=[];this.cables=[];this.moduleById=new Map();this.ports=new Map();this.networks=new Map();this.portToNetwork=new Map();this.connectedPorts=new Map();this.bridges=[];this.bridgesByNetwork=new Map();this.topologySignature='';this.topologyVersion=0;
     this.context='visual';this.lastDiagnostics=new Map();this.feedbackGuesses=new Map();this.sampleCache=new Map();this.eventValueCache=new Map();this.bridgeControlCache=new Map();
     this.runtimeRevision=0;this.solveDepth=0;this.runtimeSettleDepth=0;this.eventPredictionDepth=0;this.cacheSuppressed=false;
-    this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,bridgeControlComputes:0};
+    this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,bridgeControlComputes:0,feedbackIterations:0,unstableSolves:0};
     this.runtime={oscillators:new Map(),counter4040:new Map(),shift4015:new Map(),counter4017:new Map(),gateToTrigger:new Map(),momentaryButtons:new Set(),eventQueues:new Map()};
   }
 
@@ -230,7 +230,7 @@ class SignalEngine{
     this.runtime.momentaryButtons=new Set(snapshot.momentaryButtons||[]);this.feedbackGuesses.set(context,new Map(snapshot.feedbackGuesses||[]));this.invalidateSamples(context);
   }
   runtimeSnapshot(){return {oscillators:this.runtime.oscillators.size,counter4040:this.runtime.counter4040.size,shift4015:this.runtime.shift4015.size,counter4017:this.runtime.counter4017.size,gateToTrigger:this.runtime.gateToTrigger.size,eventQueues:this.runtime.eventQueues.size};}
-  performanceSnapshot({reset=false}={}){const snapshot={...this.performanceCounters};if(reset)this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,bridgeControlComputes:0};return snapshot;}
+  performanceSnapshot({reset=false}={}){const snapshot={...this.performanceCounters};if(reset)this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,bridgeControlComputes:0,feedbackIterations:0,unstableSolves:0};return snapshot;}
   setMomentaryButton(port,pressed){pressed?this.runtime.momentaryButtons.add(port):this.runtime.momentaryButtons.delete(port);this.invalidateSamples();}
   clearMomentaryButtons(moduleId=null){
     if(!moduleId){this.runtime.momentaryButtons.clear();this.invalidateSamples();return;}
@@ -253,6 +253,7 @@ class SignalEngine{
     for(let iteration=1;iteration<=this.maxFeedbackIterations;iteration++){
       const session={memo:new Map(),visiting:new Set(),observed:new Map(),guesses,cycles:new Set(),signalCycles:new Set(),bridgeControlNetworkStack:[],contentions:new Set()};
       lastValue=this._readPort(id,t,session);lastSession=session;
+      if(session.cycles.size)this.performanceCounters.feedbackIterations++;
       if(!session.cycles.size){
         for(const [network,value] of session.observed)guesses.set(network,value);this.feedbackGuesses.set(this.context,guesses);
         if(recordDiagnostics)this.lastDiagnostics.set(this.context,{status:session.contentions.size?'contention':'acyclic',iterations:iteration,cycles:[],contentions:[...session.contentions]});
@@ -267,6 +268,7 @@ class SignalEngine{
         return status==='unstable'?SIGNAL_X:lastValue;
       }
     }
+    this.performanceCounters.unstableSolves++;
     if(recordDiagnostics)this.lastDiagnostics.set(this.context,{status:'unstable',iterations:this.maxFeedbackIterations,cycles:[...(lastSession?.cycles||[])],contentions:[...(lastSession?.contentions||[])]});
     return SIGNAL_X;
   }

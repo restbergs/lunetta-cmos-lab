@@ -51,6 +51,24 @@
         </div>
       </div>
 
+      <div class="side-section compact audio-diagnostics" aria-labelledby="audioDiagTitle">
+        <div class="side-label" id="audioDiagTitle">DIAGNÓSTICO DE AUDIO</div>
+        <div class="audio-diag-status"><span id="audioDiagLed" class="audio-diag-led"></span><b id="audioDiagStatus">SIN AUDIO</b></div>
+        <div class="audio-diag-grid">
+          <span>BACKEND</span><b id="audioDiagBackend">—</b>
+          <span>RATE / LATENCIA</span><b id="audioDiagDevice">—</b>
+          <span>QUANTUM / BUDGET</span><b id="audioDiagBudget">—</b>
+          <span>RENDER AVG / MAX</span><b id="audioDiagRender">—</b>
+          <span>PEAK HOLD</span><b id="audioDiagPeak">—</b>
+          <span>OVER BUDGET</span><b id="audioDiagOverruns">—</b>
+          <span>SOLVES / DRIVES</span><b id="audioDiagSolves">—</b>
+          <span>CACHE / BRIDGES</span><b id="audioDiagCache">—</b>
+          <span>FEEDBACK / INEST.</span><b id="audioDiagFeedback">—</b>
+        </div>
+        <button id="resetAudioDiagBtn" class="btn block" type="button" disabled>REINICIAR PICO</button>
+        <div class="hint audio-diag-hint">Ventana de 1 s. Una carga pico ≥100 % indica que el render superó el presupuesto temporal del bloque.</div>
+      </div>
+
       <div class="side-section compact template-panel">
         <div class="side-label">MIS TEMPLATES</div>
         <div id="templateCurrent" class="template-current">ACTUAL · SIN GUARDAR</div>
@@ -105,7 +123,8 @@
     </main>
   </div>
 
-  <script src="signal-engine.js?v=9"></script>
-  <script src="app.js?v=52"></script>
+  <script src="signal-engine.js?v=10"></script>
+  <script src="audio-renderer.js?v=2"></script>
+  <script src="app.js?v=53"></script>
 </body>
 </html>

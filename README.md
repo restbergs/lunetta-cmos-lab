@@ -51,6 +51,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040, CD4015 y CD4017 accionados por flancos.
 - Analizador lógico flotante, arrastrable y redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
 - Audio Web Audio generado desde las señales digitales mediante `AudioWorklet`, con fallback de compatibilidad para navegadores antiguos.
+- Diagnóstico de audio en ventanas de un segundo: backend, sample rate, latencia, quantum, presupuesto, carga media/máxima, pico retenido, bloques excedidos y actividad interna del motor.
 
 ## Modelo educativo del CD4040
 
@@ -99,6 +100,8 @@ La resolución contempla `Z`, pulls, varios drivers compatibles y contención `X
 Además del cache por muestra, cada salida conserva su valor hasta el próximo cambio posible. Clocks y osciladores calculan analíticamente su siguiente flanco; contadores, registros, gates y redes combinacionales se invalidan desde esas dependencias. Así una cadena lógica lenta no vuelve a resolverse 48.000 veces por segundo sólo porque alimenta una salida de audio. Si un módulo con memoria cambia dentro de un lazo, el motor invalida atómicamente las predicciones dependientes; los caminos cuyo próximo evento no puede demostrarse desactivan la reutilización.
 
 `audio-renderer.js` genera bloques sin depender del DOM. `lunetta-audio-worklet.js` ejecuta ese renderer fuera del hilo principal y recibe snapshots de patch, parámetros, pulsadores y transporte. Al iniciar, pausar, continuar o reiniciar, el runtime visual se serializa transitoriamente para que audio, LEDs y secuenciadores conserven el mismo paso. Ese runtime nunca forma parte de los templates.
+
+El panel `DIAGNÓSTICO DE AUDIO` agrega mediciones dentro del Worklet durante un segundo y envía un único resumen por ventana. `RENDER AVG / MAX` se compara con el presupuesto de cada quantum; `OVER BUDGET` cuenta los bloques cuyo render superó ese límite. `PEAK HOLD` conserva el máximo hasta presionar `REINICIAR PICO`. Los contadores `SOLVES / DRIVES`, `CACHE / BRIDGES` y `FEEDBACK / INEST.` permiten distinguir una sobrecarga temporal de una red lógica costosa o inestable.
 
 La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. CD4051, CD4066 y Switch Matrix usan esta infraestructura; el Rungler combina el mismo motor de eventos con registros y realimentación controlada.
 

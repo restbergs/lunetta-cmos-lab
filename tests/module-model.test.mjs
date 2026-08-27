@@ -35,9 +35,13 @@ function createModel(modules,engineOptions={}){
   };
 }
 
-function createAudioRenderer(modules,cables=[]){
+function createAudioRendererApi(){
   const context={};vm.createContext(context);vm.runInContext(engineSource,context);vm.runInContext(audioRendererSource,context);
-  const renderer=new context.LunettaAudioRenderer.AudioRenderer();renderer.setPatch(structuredClone(modules),structuredClone(cables));return renderer;
+  return context.LunettaAudioRenderer;
+}
+
+function createAudioRenderer(modules,cables=[]){
+  const api=createAudioRendererApi(),renderer=new api.AudioRenderer();renderer.setPatch(structuredClone(modules),structuredClone(cables));return renderer;
 }
 
 function assertEquivalentSignal(actual,expected,message){
@@ -958,6 +962,7 @@ test('Matrix Mixer 4×4 mantiene dieciséis envíos independientes para CV y aud
 test('Matrix Mixer resuelve feedback pasivo estable y propaga X sólo por cruces activos',()=>{
   const defaults=Object.fromEntries(Array.from({length:4},(_,input)=>Array.from({length:4},(_,output)=>[`gain${input+1}${output+1}`,0])).flat()),feedback=createModel([logic,{id:'matrix',type:'matrixMixer',params:{...defaults,gain11:.25,gain21:.25}}]);feedback.connect('matrix.out1','matrix.in1');feedback.connect('logic.high','matrix.in2');
   const value=feedback.signal('matrix.out1',0);assert.ok(Math.abs(value-1/3)<1e-8,`Feedback esperado 1/3, recibido ${value}`);assert.equal(feedback.engine.diagnostics().status,'stable-feedback');
+  assert.ok(feedback.engine.performanceSnapshot().feedbackIterations>0,'La telemetría debe contar las pasadas dedicadas a feedback');
 
   const unknown=createModel([logic,{id:'matrix',type:'matrixMixer',params:{...defaults,gain11:1}}]);unknown.connectNet('logic.high','matrix.in1');unknown.connectNet('logic.low','matrix.in1');
   assert.equal(unknown.signal('matrix.out1',0),unknown.SIGNAL_X);
@@ -977,13 +982,26 @@ test('AudioRenderer genera bloques fuera del DOM y respeta pausa y parámetros',
   renderer.renderBlock(output,.03,48000);assert.ok(output.some(value=>value>0)&&output.some(value=>value<0),'Un cambio de topología en reproducción debe reemplazar la fuente del mixer');
 });
 
-test('AudioWorklet mantiene un adaptador pequeño y ScriptProcessor queda sólo como fallback',()=>{
+test('La telemetría de audio agrega carga, picos y bloques excedidos sin medir por muestra',()=>{
+  const {AudioDiagnosticsAccumulator}=createAudioRendererApi(),diagnostics=new AudioDiagnosticsAccumulator();
+  assert.equal(diagnostics.record(1,128,48000),true);assert.equal(diagnostics.record(3,128,48000),true);assert.equal(diagnostics.shouldReport(),false);
+  const metrics=diagnostics.snapshot({signalSolves:25,eventCacheHits:400,feedbackIterations:3},{reset:true});
+  assert.equal(metrics.blockCount,2);assert.equal(metrics.quantumFrames,128);assert.equal(metrics.sampleRate,48000);assert.ok(Math.abs(metrics.budgetMs-8/3)<1e-12);
+  assert.equal(metrics.averageRenderMs,2);assert.equal(metrics.maxRenderMs,3);assert.equal(metrics.overBudgetBlocks,1);assert.equal(metrics.overBudgetPercent,50);assert.equal(metrics.engine.eventCacheHits,400);
+  assert.equal(diagnostics.snapshot().blockCount,0,'Reiniciar una ventana no debe conservar contadores anteriores');
+});
+
+test('AudioWorklet reporta diagnóstico agregado y ScriptProcessor queda como fallback',()=>{
   assert.match(audioWorkletSource,/registerProcessor\('lunetta-audio',LunettaAudioProcessor\)/);
-  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=9'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js'"));
-  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=2')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
+  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=10'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js?v=2'"));
+  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=3')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
   assert.ok(appSource.includes('createLegacyAudioProcessor()'),'La transición debe conservar fallback para orígenes sin AudioWorklet');
   assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime:visualRuntimeAt(time)'),'El Worklet debe iniciar con el runtime visual sincronizado');
-  for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),`Falta manejar ${message} en el Worklet`);
+  for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),'Falta manejar '+message+' en el Worklet');
+  assert.ok(audioWorkletSource.includes('this.diagnostics.shouldReport()')&&audioWorkletSource.includes("type:'diagnostics'"),'El Worklet debe agrupar y reportar una ventana, no enviar un mensaje por bloque');
+  assert.ok(audioWorkletSource.includes("message.type==='resetDiagnostics'"));
+  for(const id of ['audioDiagStatus','audioDiagBackend','audioDiagDevice','audioDiagBudget','audioDiagRender','audioDiagPeak','audioDiagOverruns','audioDiagSolves','audioDiagCache','audioDiagFeedback','resetAudioDiagBtn'])assert.ok(indexSource.includes('id="'+id+'"'),'Falta el indicador '+id);
+  assert.ok(appSource.includes('updateUndoButton();updateAudioBtn();animate()'),'El diagnóstico del botón debe inicializarse antes de reproducir');
 });
 
 test('Clock, 4093 y 40106 alternan de forma reversible entre AUDIO y LFO',()=>{
