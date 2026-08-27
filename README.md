@@ -187,6 +187,7 @@ El monitor LED presenta ocho entradas lógicas con pull-down virtual. Cada HIGH 
 - `REINICIAR SIM` lleva clocks, osciladores, registros y contadores a tiempo cero. Conserva módulos, controles y cables, y conserva también el estado pausado/activo.
 - `REINICIAR LAB` además elimina módulos y cables, deja el canvas libre vacío y sincroniza la simulación en fase cero.
 
+
 ## Ejecutar
 Servir la carpeta con un servidor HTTP local. `AudioWorklet` requiere un origen seguro; `localhost` y `127.0.0.1` son válidos para desarrollo.
 
