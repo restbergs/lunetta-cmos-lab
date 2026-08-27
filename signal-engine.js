@@ -114,12 +114,12 @@ class EventQueue{
 }
 
 class SignalEngine{
-  constructor({maxFeedbackIterations=16,eventCaching=true}={}){
-    this.maxFeedbackIterations=maxFeedbackIterations;this.eventCaching=eventCaching;
+  constructor({maxFeedbackIterations=16,eventCaching=true,predictionMemoization=true}={}){
+    this.maxFeedbackIterations=maxFeedbackIterations;this.eventCaching=eventCaching;this.predictionMemoization=predictionMemoization;
     this.modules=[];this.cables=[];this.moduleById=new Map();this.ports=new Map();this.networks=new Map();this.portToNetwork=new Map();this.connectedPorts=new Map();this.bridges=[];this.bridgesByNetwork=new Map();this.topologySignature='';this.topologyVersion=0;
     this.context='visual';this.lastDiagnostics=new Map();this.feedbackGuesses=new Map();this.sampleCache=new Map();this.eventValueCache=new Map();this.bridgeControlCache=new Map();
-    this.runtimeRevision=0;this.solveDepth=0;this.runtimeSettleDepth=0;this.eventPredictionDepth=0;this.cacheSuppressed=false;
-    this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,bridgeControlComputes:0,feedbackIterations:0,unstableSolves:0};
+    this.runtimeRevision=0;this.solveDepth=0;this.runtimeSettleDepth=0;this.eventPredictionDepth=0;this.cacheSuppressed=false;this.predictionSessions=null;this.predictionBatchDepth=0;
+    this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,predictionCacheHits:0,bridgeControlComputes:0,feedbackIterations:0,unstableSolves:0};
     this.runtime={oscillators:new Map(),counter4040:new Map(),shift4015:new Map(),counter4017:new Map(),gateToTrigger:new Map(),momentaryButtons:new Set(),eventQueues:new Map()};
   }
 
@@ -230,7 +230,7 @@ class SignalEngine{
     this.runtime.momentaryButtons=new Set(snapshot.momentaryButtons||[]);this.feedbackGuesses.set(context,new Map(snapshot.feedbackGuesses||[]));this.invalidateSamples(context);
   }
   runtimeSnapshot(){return {oscillators:this.runtime.oscillators.size,counter4040:this.runtime.counter4040.size,shift4015:this.runtime.shift4015.size,counter4017:this.runtime.counter4017.size,gateToTrigger:this.runtime.gateToTrigger.size,eventQueues:this.runtime.eventQueues.size};}
-  performanceSnapshot({reset=false}={}){const snapshot={...this.performanceCounters};if(reset)this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,bridgeControlComputes:0,feedbackIterations:0,unstableSolves:0};return snapshot;}
+  performanceSnapshot({reset=false}={}){const snapshot={...this.performanceCounters};if(reset)this.performanceCounters={signalSolves:0,driveComputes:0,eventCacheHits:0,predictionCacheHits:0,bridgeControlComputes:0,feedbackIterations:0,unstableSolves:0};return snapshot;}
   setMomentaryButton(port,pressed){pressed?this.runtime.momentaryButtons.add(port):this.runtime.momentaryButtons.delete(port);this.invalidateSamples();}
   clearMomentaryButtons(moduleId=null){
     if(!moduleId){this.runtime.momentaryButtons.clear();this.invalidateSamples();return;}
@@ -238,14 +238,27 @@ class SignalEngine{
   }
   _eventQueue(){if(!this.runtime.eventQueues.has(this.context))this.runtime.eventQueues.set(this.context,new EventQueue());return this.runtime.eventQueues.get(this.context);}
 
-  signal(id,t){
-    const rootSolve=this.solveDepth===0;if(rootSolve)this.cacheSuppressed=false;this.solveDepth++;
+  signal(id,t){return this._signalResult(id,t,null);}
+  signalInterval(id,t,result={}){return this._signalResult(id,t,result);}
+  signalIntervals(ids,t,results=[]){
+    const rootBatch=this.predictionBatchDepth===0&&this.solveDepth===0;if(rootBatch)this.predictionSessions=null;this.predictionBatchDepth++;
     try{
-      if(!id||id==='silence')return 0;
-      const eventCached=this._eventCachedValue('signal',id,t);if(eventCached.hit){this.performanceCounters.eventCacheHits++;return eventCached.value;}
+      results.length=ids.length;
+      for(let index=0;index<ids.length;index++)results[index]=this._signalResult(ids[index],t,results[index]||{});
+      return results;
+    }finally{this.predictionBatchDepth--;if(rootBatch)this.predictionSessions=null;}
+  }
+  _signalResult(id,t,result){
+    const rootSolve=this.solveDepth===0;if(rootSolve){this.cacheSuppressed=false;if(!this.predictionBatchDepth)this.predictionSessions=null;}this.solveDepth++;
+    try{
+      if(!id||id==='silence'){if(result){result.value=0;result.until=Infinity;return result;}return 0;}
+      const eventCached=this._eventCachedValue('signal',id,t);if(eventCached.hit){this.performanceCounters.eventCacheHits++;if(result){result.value=eventCached.value;result.until=eventCached.until;return result;}return eventCached.value;}
       let cache=this.sampleCache.get(this.context);if(!cache||cache.time!==t||cache.version!==this.topologyVersion){cache={time:t,version:this.topologyVersion,values:new Map()};this.sampleCache.set(this.context,cache);}
-      if(cache.values.has(id))return cache.values.get(id);const revision=this.runtimeRevision,value=this._solvePort(id,t,true);cache.values.set(id,value);if(!this.cacheSuppressed&&revision===this.runtimeRevision)this._cacheEventValue('signal',id,t,value,this._nextPortChange(id,t));return value;
-    }finally{this.solveDepth--;}
+      if(cache.values.has(id)){const value=cache.values.get(id);if(result){result.value=value;result.until=t;return result;}return value;}
+      const revision=this.runtimeRevision,value=this._solvePort(id,t,this.context!=='audio');cache.values.set(id,value);let until=t;
+      if(!this.cacheSuppressed&&revision===this.runtimeRevision){const nextChange=this._nextPortChange(id,t);if(this._cacheEventValue('signal',id,t,value,nextChange))until=nextChange;}
+      if(result){result.value=value;result.until=until;return result;}return value;
+    }finally{this.solveDepth--;if(rootSolve&&!this.predictionBatchDepth)this.predictionSessions=null;}
   }
   _solvePort(id,t,recordDiagnostics=false){
     this.performanceCounters.signalSolves++;
@@ -370,9 +383,10 @@ class SignalEngine{
     return entry&&t+EVENT_EPSILON>=entry.from&&t<entry.until-EVENT_EPSILON?{hit:true,value:entry.value,until:entry.until}:{hit:false,value:undefined};
   }
   _cacheEventValue(kind,id,t,value,until){
-    if(!this.eventCaching||this.cacheSuppressed||this.runtimeSettleDepth)return;
-    if(!(until>t+EVENT_EPSILON))return;
+    if(!this.eventCaching||this.cacheSuppressed||this.runtimeSettleDepth)return false;
+    if(!(until>t+EVENT_EPSILON))return false;
     this._contextEventCache().set(`${kind}:${id}`,{from:t,until,value,params:{...(this.ports.get(id)?.module.params||{})}});
+    return true;
   }
   _minimumChange(times){let next=Infinity;for(const time of times)if(Number.isFinite(time)&&time<next)next=time;return next;}
   _bridgeControlEntry(moduleId,t){
@@ -392,11 +406,21 @@ class SignalEngine{
     const phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*runtime.frequency),remaining=phase<duty?duty-phase:1-phase,delta=(remaining>EVENT_EPSILON?remaining:1)/runtime.frequency;
     return t+delta;
   }
-  _nextNetworkChange(portId,t,visited,statefulCutoffs){
+  _newPredictionSession(t){return {time:t,context:this.context,runtimeRevision:this.runtimeRevision,memo:new Map(),active:new Set(),emptyCutoffs:new Set(),cutoffKeys:new WeakMap()};}
+  _predictionSession(t){
+    if(!this.predictionMemoization||!this.solveDepth)return this._newPredictionSession(t);
+    if(!this.predictionSessions)this.predictionSessions=new Map();let prediction=this.predictionSessions.get(t);
+    if(!prediction||prediction.context!==this.context||prediction.runtimeRevision!==this.runtimeRevision){prediction=this._newPredictionSession(t);this.predictionSessions.set(t,prediction);}
+    return prediction;
+  }
+  _predictionCutoffKey(prediction,cutoffs){
+    let key=prediction.cutoffKeys.get(cutoffs);if(key===undefined){key=cutoffs.size?[...cutoffs].sort().join(','):'';prediction.cutoffKeys.set(cutoffs,key);}return key;
+  }
+  _nextNetworkChange(portId,t,prediction,statefulCutoffs){
     const networkId=this.portToNetwork.get(portId);if(!networkId)return Infinity;
-    const session={memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(this.feedbackGuesses.get(this.context)||[]),cycles:new Set(),signalCycles:new Set(),bridgeControlNetworkStack:[],contentions:new Set()};let activeResolution;this.eventPredictionDepth++;try{activeResolution=this._reachableNetworks(networkId,t,session);}finally{this.eventPredictionDepth--;}
+    const solveSession={memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(this.feedbackGuesses.get(this.context)||[]),cycles:new Set(),signalCycles:new Set(),bridgeControlNetworkStack:[],contentions:new Set()};let activeResolution;this.eventPredictionDepth++;try{activeResolution=this._reachableNetworks(networkId,t,solveSession);}finally{this.eventPredictionDepth--;}
     const active=activeResolution.unknownBridge?this._potentialNetworks(networkId):activeResolution.networks,times=[],controls=new Set(),selectors=new Set();
-    for(const id of active)for(const driver of this.networks.get(id)?.drivers||[]){if(driver!==portId)times.push(this._nextPortChange(driver,t,new Set(visited),new Set(statefulCutoffs)));}
+    for(const id of active)for(const driver of this.networks.get(id)?.drivers||[]){if(driver!==portId)times.push(this._nextPortChange(driver,t,prediction,statefulCutoffs));}
     const adjacentBridges=new Set();for(const network of active)for(const bridge of this.bridgesByNetwork.get(network)||[])adjacentBridges.add(bridge);
     for(const bridge of adjacentBridges){
       if(bridge.selector==='4051'){selectors.add(bridge.moduleId);continue;}
@@ -404,44 +428,53 @@ class SignalEngine{
       for(const name of names)controls.add(`${bridge.moduleId}.${name}`);
     }
     for(const moduleId of selectors){const cached=this._bridgeControlEntry(moduleId,t);if(cached)times.push(cached.until);else for(const name of ['selectA','selectB','selectC','inhibit'])controls.add(`${moduleId}.${name}`);}
-    for(const control of controls)times.push(this._nextPortChange(control,t,new Set(visited),new Set(statefulCutoffs)));
+    for(const control of controls)times.push(this._nextPortChange(control,t,prediction,statefulCutoffs));
     return this._minimumChange(times);
   }
-  _nextInputsChange(module,names,t,visited,statefulCutoffs){return this._minimumChange(names.map(name=>this._nextPortChange(`${module.id}.${name}`,t,new Set(visited),new Set(statefulCutoffs))));}
-  _nextPortChange(id,t,visited=new Set(),statefulCutoffs=new Set()){
+  _nextInputsChange(module,names,t,prediction,statefulCutoffs){return this._minimumChange(names.map(name=>this._nextPortChange(`${module.id}.${name}`,t,prediction,statefulCutoffs)));}
+  _nextPortChange(id,t,prediction=null,statefulCutoffs=null){
+    const currentPrediction=prediction||this._predictionSession(t),cutoffs=statefulCutoffs||currentPrediction.emptyCutoffs;
+    if(currentPrediction.runtimeRevision!==this.runtimeRevision){currentPrediction.runtimeRevision=this.runtimeRevision;currentPrediction.memo.clear();currentPrediction.cutoffKeys=new WeakMap();}
+    if(currentPrediction.active.has(id))return cutoffs.size?Infinity:t;
+    const memoKey=`${id}|${this._predictionCutoffKey(currentPrediction,cutoffs)}`;
+    if(this.predictionMemoization&&currentPrediction.memo.has(memoKey)){this.performanceCounters.predictionCacheHits++;return currentPrediction.memo.get(memoKey);}
+    const runtimeRevision=this.runtimeRevision;currentPrediction.active.add(id);let result;
+    try{result=this._computeNextPortChange(id,t,currentPrediction,cutoffs);}finally{currentPrediction.active.delete(id);}
+    if(runtimeRevision!==this.runtimeRevision)return t;
+    if(this.predictionMemoization)currentPrediction.memo.set(memoKey,result);return result;
+  }
+  _computeNextPortChange(id,t,prediction,statefulCutoffs){
     const info=this.ports.get(id);if(!info)return t;
-    if(visited.has(id))return statefulCutoffs.size?Infinity:t;
-    visited.add(id);
     const {module,name:port,direction}=info;
-    if(direction==='input'||direction==='io')return this._nextNetworkChange(id,t,visited,statefulCutoffs);
+    if(direction==='input'||direction==='io')return this._nextNetworkChange(id,t,prediction,statefulCutoffs);
     if(module.type==='logic')return Infinity;
-    if(module.type==='buttons'&&/^out[1-4]$/.test(port))return this._buttonActive(module,port)&&module.params.signalMode?this._nextPortChange(`${module.id}.in${port.slice(3)}`,t,visited,statefulCutoffs):Infinity;
+    if(module.type==='buttons'&&/^out[1-4]$/.test(port))return this._buttonActive(module,port)&&module.params.signalMode?this._nextPortChange(`${module.id}.in${port.slice(3)}`,t,prediction,statefulCutoffs):Infinity;
     if(module.type==='gateTrigger'&&/^out[1-4]$/.test(port)){
       if(statefulCutoffs.has(module.id))return Infinity;
-      const channel=port.slice(3),runtime=this.runtime.gateToTrigger.get(this._runtimeKey(`${module.id}.out${channel}`)),cutoffs=new Set(statefulCutoffs).add(module.id),times=[this._nextPortChange(`${module.id}.in${channel}`,t,visited,cutoffs)];
+      const channel=port.slice(3),runtime=this.runtime.gateToTrigger.get(this._runtimeKey(`${module.id}.out${channel}`)),cutoffs=new Set(statefulCutoffs).add(module.id),times=[this._nextPortChange(`${module.id}.in${channel}`,t,prediction,cutoffs)];
       if(runtime?.triggerUntil>t+EVENT_EPSILON)times.push(runtime.triggerUntil);return this._minimumChange(times);
     }
-    if(module.type==='diodeOr'&&port==='out')return this._nextInputsChange(module,Array.from({length:8},(_,index)=>`in${index+1}`),t,visited,statefulCutoffs);
-    if(module.type==='attenuator'&&/^out[1-4]$/.test(port))return this._nextPortChange(`${module.id}.in${port.slice(3)}`,t,visited,statefulCutoffs);
-    if(module.type==='buffer'&&bufferOutputPattern.test(port))return this._nextPortChange(`${module.id}.in${port.match(bufferOutputPattern)[1]}`,t,visited,statefulCutoffs);
-    if(logicGateTypes.has(module.type)&&port==='out')return this._nextInputsChange(module,module.type==='not'?['in']:['a','b'],t,visited,statefulCutoffs);
+    if(module.type==='diodeOr'&&port==='out')return this._nextInputsChange(module,Array.from({length:8},(_,index)=>`in${index+1}`),t,prediction,statefulCutoffs);
+    if(module.type==='attenuator'&&/^out[1-4]$/.test(port))return this._nextPortChange(`${module.id}.in${port.slice(3)}`,t,prediction,statefulCutoffs);
+    if(module.type==='buffer'&&bufferOutputPattern.test(port))return this._nextPortChange(`${module.id}.in${port.match(bufferOutputPattern)[1]}`,t,prediction,statefulCutoffs);
+    if(logicGateTypes.has(module.type)&&port==='out')return this._nextInputsChange(module,module.type==='not'?['in']:['a','b'],t,prediction,statefulCutoffs);
     if(module.type==='clock'&&port==='out')return this._nextOscillatorEdge(`${module.id}.out`,t,module.params.shape);
-    if(module.type==='4040'&&divider4040PortPattern.test(port)){if(statefulCutoffs.has(module.id))return Infinity;return this._nextInputsChange(module,['clock','reset'],t,visited,new Set(statefulCutoffs).add(module.id));}
+    if(module.type==='4040'&&divider4040PortPattern.test(port)){if(statefulCutoffs.has(module.id))return Infinity;return this._nextInputsChange(module,['clock','reset'],t,prediction,new Set(statefulCutoffs).add(module.id));}
     if(module.type==='4015'&&/^q[AB][1-4]$/.test(port)){
       if(statefulCutoffs.has(module.id))return Infinity;
-      const register=port.at(1);return this._nextInputsChange(module,[`data${register}`,`clock${register}`,`reset${register}`],t,visited,new Set(statefulCutoffs).add(module.id));
+      const register=port.at(1);return this._nextInputsChange(module,[`data${register}`,`clock${register}`,`reset${register}`],t,prediction,new Set(statefulCutoffs).add(module.id));
     }
-    if(module.type==='r2rDac'&&port==='out')return this._nextInputsChange(module,Array.from({length:8},(_,index)=>`b${index}`),t,visited,statefulCutoffs);
-    if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut')){if(statefulCutoffs.has(module.id))return Infinity;return this._nextInputsChange(module,['clock','reset','clockEnable'],t,visited,new Set(statefulCutoffs).add(module.id));}
+    if(module.type==='r2rDac'&&port==='out')return this._nextInputsChange(module,Array.from({length:8},(_,index)=>`b${index}`),t,prediction,statefulCutoffs);
+    if(module.type==='4017'&&(/^q[0-9]$/.test(port)||port==='carryOut')){if(statefulCutoffs.has(module.id))return Infinity;return this._nextInputsChange(module,['clock','reset','clockEnable'],t,prediction,new Set(statefulCutoffs).add(module.id));}
     if(module.type==='4093'&&/^osc[A-D]$/.test(port)){
-      const channel=port.at(-1);return this._minimumChange([this._nextOscillatorEdge(`${module.id}.${port}`,t,.5),this._nextPortChange(`${module.id}.gate${channel}`,t,new Set(visited),new Set(statefulCutoffs)),this._nextPortChange(`${module.id}.cv${channel}`,t,new Set(visited),new Set(statefulCutoffs))]);
+      const channel=port.at(-1);return this._minimumChange([this._nextOscillatorEdge(`${module.id}.${port}`,t,.5),this._nextPortChange(`${module.id}.gate${channel}`,t,prediction,statefulCutoffs),this._nextPortChange(`${module.id}.cv${channel}`,t,prediction,statefulCutoffs)]);
     }
     if(module.type==='40106'&&/^osc[1-6]$/.test(port)){
-      const channel=port.slice(3);return this._minimumChange([this._nextOscillatorEdge(`${module.id}.${port}`,t,.5),this._nextPortChange(`${module.id}.cv${channel}`,t,new Set(visited),new Set(statefulCutoffs))]);
+      const channel=port.slice(3);return this._minimumChange([this._nextOscillatorEdge(`${module.id}.${port}`,t,.5),this._nextPortChange(`${module.id}.cv${channel}`,t,prediction,statefulCutoffs)]);
     }
-    if(module.type==='cvMixer'&&port==='out')return this._nextInputsChange(module,Array.from({length:8},(_,index)=>`in${index+1}`),t,visited,statefulCutoffs);
-    if(module.type==='matrixMixer'&&/^out[1-4]$/.test(port))return this._nextInputsChange(module,Array.from({length:4},(_,index)=>`in${index+1}`),t,visited,statefulCutoffs);
-    if(module.type==='audioMixer'&&port==='out')return this._nextInputsChange(module,Array.from({length:6},(_,index)=>`in${index+1}`),t,visited,statefulCutoffs);
+    if(module.type==='cvMixer'&&port==='out')return this._nextInputsChange(module,Array.from({length:8},(_,index)=>`in${index+1}`),t,prediction,statefulCutoffs);
+    if(module.type==='matrixMixer'&&/^out[1-4]$/.test(port))return this._nextInputsChange(module,Array.from({length:4},(_,index)=>`in${index+1}`),t,prediction,statefulCutoffs);
+    if(module.type==='audioMixer'&&port==='out')return this._nextInputsChange(module,Array.from({length:6},(_,index)=>`in${index+1}`),t,prediction,statefulCutoffs);
     return t;
   }
 
@@ -501,7 +534,7 @@ class SignalEngine{
     const inhibit=this._logicInput(module,'inhibit',t,session);if(inhibit===SIGNAL_X)return SIGNAL_X;
     const bits=inhibit===1?null:['selectA','selectB','selectC'].map(port=>this._logicInput(module,port,t,session));if(bits?.some(value=>value===SIGNAL_X))return SIGNAL_X;
     const selected=inhibit===1?-1:bits[0]+bits[1]*2+bits[2]*4;
-    if(!this.eventPredictionDepth&&session.cycles.size===cyclesBefore){const until=this._nextInputsChange(module,['selectA','selectB','selectC','inhibit'],t,new Set(),new Set()),dependencyInfo=this._bridgeSelectionDependencies(module);if(dependencyInfo.safe&&until>t+EVENT_EPSILON)this.bridgeControlCache.set(`${this.context}:${module.id}`,{from:t,until,value:selected,dependencies:dependencyInfo.dependencies});}
+    if(!this.eventPredictionDepth&&session.cycles.size===cyclesBefore){const prediction=this._predictionSession(t),until=this._nextInputsChange(module,['selectA','selectB','selectC','inhibit'],t,prediction,prediction.emptyCutoffs),dependencyInfo=this._bridgeSelectionDependencies(module);if(dependencyInfo.safe&&until>t+EVENT_EPSILON)this.bridgeControlCache.set(`${this.context}:${module.id}`,{from:t,until,value:selected,dependencies:dependencyInfo.dependencies});}
     return selected;
   }
   _cvMixSignal(module,t,session){
@@ -545,9 +578,10 @@ class SignalEngine{
   _solveWithSession(id,t,callback){const session={memo:new Map(),visiting:new Set(),observed:new Map(),guesses:new Map(this.feedbackGuesses.get(this.context)||[]),cycles:new Set(),contentions:new Set()};return callback(session,id);}
 
   _oscillatorSquare(id,t,frequency,duty=.5,{running=true,offValue=0}={}){
-    const key=this._runtimeKey(id),safeFrequency=Math.max(0,Number(frequency)||0);let runtime=this.runtime.oscillators.get(key);
-    if(!runtime||t<runtime.lastTime){runtime={phase:running?normalizedPhase(t*safeFrequency):0,anchorTime:t,lastTime:t,frequency:safeFrequency,running};this.runtime.oscillators.set(key,runtime);}
-    else{if(runtime.frequency!==safeFrequency||runtime.running!==running){if(runtime.running)runtime.phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*runtime.frequency);runtime.anchorTime=t;runtime.frequency=safeFrequency;runtime.running=running;}runtime.lastTime=t;}
+    const key=this._runtimeKey(id),safeFrequency=Math.max(0,Number(frequency)||0);let runtime=this.runtime.oscillators.get(key),predictionChanged=false;
+    if(!runtime||t<runtime.lastTime){runtime={phase:running?normalizedPhase(t*safeFrequency):0,anchorTime:t,lastTime:t,frequency:safeFrequency,running};this.runtime.oscillators.set(key,runtime);predictionChanged=true;}
+    else{if(runtime.frequency!==safeFrequency||runtime.running!==running){if(runtime.running)runtime.phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*runtime.frequency);runtime.anchorTime=t;runtime.frequency=safeFrequency;runtime.running=running;predictionChanged=true;}runtime.lastTime=t;}
+    if(predictionChanged)this._invalidateRuntimeCaches(id.split('.')[0]);
     if(!running)return offValue;const phase=normalizedPhase(runtime.phase+(t-runtime.anchorTime)*safeFrequency);return safeFrequency>0&&phase<duty?1:0;
   }
   _gateToTriggerSignal(module,channel,t){
@@ -567,7 +601,7 @@ class SignalEngine{
     };
     if(!runtime.initialized)sample(runtime.time);
     if(t>runtime.time)this._advanceEdgeRuntime(runtime,t,inputPort,sample);
-    return runtime.unknown?SIGNAL_X:t<runtime.triggerUntil?1:0;
+    return runtime.unknown?SIGNAL_X:t<runtime.triggerUntil-EVENT_EPSILON?1:0;
   }
   _samplePort(id,t){return this._solvePort(id,t,false);}
   _sampleLogicInput(moduleId,port,t){return logicState(this._samplePort(`${moduleId}.${port}`,t));}

@@ -1,5 +1,5 @@
-import './signal-engine.js?v=10';
-import './audio-renderer.js?v=2';
+import './signal-engine.js?v=13';
+import './audio-renderer.js?v=4';
 
 const {AudioRenderer,AudioDiagnosticsAccumulator}=globalThis.LunettaAudioRenderer;
 const diagnosticClockMs=()=>globalThis.performance?.now?.()??Date.now();

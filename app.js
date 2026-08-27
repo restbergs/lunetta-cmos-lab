@@ -342,6 +342,7 @@ function exportSignalRuntime(context){return signalEngine.exportRuntime(context)
 function dynamicPortInfo(id){return signalEngine.portInfo(id);}
 function freqOfOutput(id){return signalEngine.frequency(id);}
 function signal(id,t){return signalEngine.signal(id,t);}
+function signalIntervals(ids,t,results){return signalEngine.signalIntervals(ids,t,results);}
 syncSignalEnginePatch();
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));}
 function renderModulePalette(){
@@ -600,6 +601,8 @@ function defaultAudioPort(){
 const maxScopeTargets=6;
 const scopeTraceColors=['#9de9b4','#ffd166','#6ec7ff','#ff8fa3','#c8a8ff','#ffad66'];
 const logicAnalyzerDivisions=10;
+const logicAnalyzerFrameBudgetMs=3;
+const logicAnalyzerEventEpsilon=1e-12;
 function formatScopeTime(seconds){
   const milliseconds=seconds*1000;
   return `${Number.isInteger(milliseconds)?milliseconds:milliseconds.toFixed(1).replace('.',',')} ms`;
@@ -845,7 +848,7 @@ async function startAudio(){
     resetAudioDiagnostics({notifyWorklet:false});state.ctx=new AC();state.gain=state.ctx.createGain();state.gain.gain.value=.22*Math.max(0,Math.min(1,Number(state.masterLevel)||0));state.gain.connect(state.ctx.destination);let fallbackReason='';
     try{
       if(!state.ctx.audioWorklet||typeof AudioWorkletNode==='undefined')throw new Error('AudioWorklet no está disponible en este origen');
-      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=3');
+      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=6');
       const processor=new AudioWorkletNode(state.ctx,'lunetta-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
       processor.connect(state.gain);processor.port.onmessage=event=>{if(event.data?.type==='ready'){state.audioReady=true;updateAudioBtn();}else if(event.data?.type==='diagnostics')receiveAudioDiagnostics(event.data.metrics);else if(event.data?.type==='error'){state.audioReady=false;updateAudioDiagnosticsPanel();announce(`Error en AudioWorklet: ${event.data.message}.`);}};
       state.processor=processor;state.audioBackend='worklet';state.audioReady=false;
@@ -1172,7 +1175,7 @@ window.addEventListener('keydown',e=>{
 });
 
 const scope=$('#scope'),scopeCard=$('.scope-card'),scopeMoveHandle=$('#scopeMoveHandle'),sctx=scope.getContext('2d');
-const logicAnalyzerHistory=[];
+const logicAnalyzerHistory=[],logicAnalyzerIntervals=[];
 let logicAnalyzerLastTime=null,logicAnalyzerTargetSignature='';
 function syncScopeCanvasSize(){
   const rect=scope.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width)),height=Math.max(1,Math.round(rect.height));
@@ -1268,7 +1271,7 @@ $$('[data-scope-resize]').forEach(handle=>{
   });
 });
 function resetLogicAnalyzer(){
-  logicAnalyzerHistory.length=0;logicAnalyzerLastTime=null;logicAnalyzerTargetSignature='';resetSignalRuntime('analyzer');
+  logicAnalyzerHistory.length=0;logicAnalyzerIntervals.length=0;logicAnalyzerLastTime=null;logicAnalyzerTargetSignature='';resetSignalRuntime('analyzer');
 }
 function renderScopeLegend(){
   const host=$('#scopeTraces'),clearButton=$('#clearScopeBtn');if(!host||!clearButton)return;
@@ -1280,22 +1283,37 @@ function analyzerDisplayValue(port,value){
   const dynamic=dynamicPortInfo(port),number=signalNumber(value);
   return dynamic?.module.type==='audioMixer'&&dynamic.port==='out'?Math.max(0,Math.min(1,(number+1)/2)):Math.max(0,Math.min(1,number));
 }
+function captureLogicAnalyzerFrame(time){
+  signalIntervals(state.scopeTargets,time,logicAnalyzerIntervals);
+  const previous=logicAnalyzerHistory.at(-1)?.values,values={};let changed=!previous;
+  for(let index=0;index<state.scopeTargets.length;index++){
+    const port=state.scopeTargets[index],value=logicAnalyzerIntervals[index].value;values[port]=value;if(previous&&previous[port]!==value)changed=true;
+  }
+  if(changed)logicAnalyzerHistory.push({time,values});
+}
+function nextLogicAnalyzerEvent(time,step){
+  let next=Infinity;
+  for(const interval of logicAnalyzerIntervals){const until=Number(interval?.until),candidate=until>time+logicAnalyzerEventEpsilon?until:time+step;if(candidate<next)next=candidate;}
+  return next;
+}
 function updateLogicAnalyzer(now){
   const signature=state.scopeTargets.join('|');
-  if(!signature){logicAnalyzerHistory.length=0;logicAnalyzerLastTime=now;logicAnalyzerTargetSignature='';return;}
+  if(!signature){logicAnalyzerHistory.length=0;logicAnalyzerIntervals.length=0;logicAnalyzerLastTime=now;logicAnalyzerTargetSignature='';return;}
   if(signature!==logicAnalyzerTargetSignature||logicAnalyzerLastTime===null||now<logicAnalyzerLastTime||now-logicAnalyzerLastTime>1){
     resetLogicAnalyzer();logicAnalyzerTargetSignature=signature;syncSignalRuntime('visual','analyzer');logicAnalyzerLastTime=now;
   }
-  const windowSeconds=logicAnalyzerWindow(),step=1/logicAnalyzerSampleRate(),sampleTimes=[];
-  if(!logicAnalyzerHistory.length)sampleTimes.push(now);
-  else for(let time=logicAnalyzerLastTime+step;time<=now+step*.25;time+=step)sampleTimes.push(Math.min(time,now));
+  const windowSeconds=logicAnalyzerWindow(),step=1/logicAnalyzerSampleRate(),oldest=now-windowSeconds-step,startedAt=performance.now();
+  if(logicAnalyzerLastTime<oldest){logicAnalyzerLastTime=oldest;logicAnalyzerIntervals.length=0;}
   withSignalContext('analyzer',()=>{
-    for(const time of sampleTimes){
-      const values={};for(const port of state.scopeTargets)values[port]=signal(port,time);logicAnalyzerHistory.push({time,values});
+    if(logicAnalyzerIntervals.length!==state.scopeTargets.length)captureLogicAnalyzerFrame(logicAnalyzerLastTime);
+    while(logicAnalyzerLastTime<now-logicAnalyzerEventEpsilon){
+      if(performance.now()-startedAt>=logicAnalyzerFrameBudgetMs)break;
+      const nextEvent=nextLogicAnalyzerEvent(logicAnalyzerLastTime,step);
+      if(!Number.isFinite(nextEvent)||nextEvent>now+logicAnalyzerEventEpsilon){logicAnalyzerLastTime=now;break;}
+      const captureTime=Math.min(now,nextEvent);captureLogicAnalyzerFrame(captureTime);logicAnalyzerLastTime=captureTime;
     }
   });
-  logicAnalyzerLastTime=now;
-  const oldest=now-windowSeconds-step;while(logicAnalyzerHistory.length&&logicAnalyzerHistory[0].time<oldest)logicAnalyzerHistory.shift();
+  while(logicAnalyzerHistory.length>1&&logicAnalyzerHistory[1].time<oldest)logicAnalyzerHistory.shift();
 }
 function drawLogicAnalyzer(now){
   const width=scope.width,height=scope.height,targets=state.scopeTargets;sctx.clearRect(0,0,width,height);sctx.fillStyle='#17282d';sctx.fillRect(0,0,width,height);
@@ -1309,11 +1327,12 @@ function drawLogicAnalyzer(now){
     sctx.strokeStyle=scopeTraceColors[lane];sctx.lineWidth=1.7;sctx.beginPath();let started=false,previousY=midY;
     for(const frame of logicAnalyzerHistory){
       if(!(port in frame.values))continue;
-      const x=width-(now-frame.time)/logicAnalyzerWindow()*width;if(x<0||x>width)continue;
+      const x=width-(now-frame.time)/logicAnalyzerWindow()*width;if(x>width)continue;
       const value=frame.values[port],level=analyzerDisplayValue(port,value),y=isHighImpedance(value)?midY:lowY-(lowY-highY)*level;
-      if(!started){sctx.moveTo(x,y);started=true;}else{sctx.lineTo(x,previousY);sctx.lineTo(x,y);}previousY=y;
+      if(x<0){sctx.moveTo(0,y);started=true;previousY=y;continue;}
+      if(!started){sctx.moveTo(0,y);sctx.lineTo(x,y);started=true;}else{sctx.lineTo(x,previousY);sctx.lineTo(x,y);}previousY=y;
     }
-    if(started)sctx.stroke();
+    if(started){const capturedX=Math.max(0,Math.min(width,width-(now-logicAnalyzerLastTime)/logicAnalyzerWindow()*width));sctx.lineTo(capturedX,previousY);sctx.stroke();}
     sctx.fillStyle=scopeTraceColors[lane];sctx.font='800 8px monospace';sctx.textAlign='left';sctx.fillText(String(lane+1),4,top+11);
   }
 }

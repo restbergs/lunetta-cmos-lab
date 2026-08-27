@@ -4,6 +4,8 @@
 const engineApi=global.LunettaSignalEngine;
 if(!engineApi)throw new Error('LunettaSignalEngine debe cargarse antes de audio-renderer.js');
 const {SignalEngine,signalNumber}=engineApi;
+const EVENT_SPAN_EPSILON=1e-12;
+const MIN_FILL_SPAN=8;
 
 class AudioDiagnosticsAccumulator{
   constructor(){this.reset();}
@@ -27,7 +29,7 @@ class AudioDiagnosticsAccumulator{
 
 class AudioRenderer{
   constructor({context='audio'}={}){
-    this.context=context;this.engine=new SignalEngine();this.modules=[];this.cables=[];this.audioPort=null;
+    this.context=context;this.engine=new SignalEngine();this.modules=[];this.cables=[];this.audioPort=null;this.intervalResult={value:0,until:0};
   }
   setPatch(modules=[],cables=[]){
     this.modules=modules;this.cables=cables;this.engine.setPatch(modules,cables);const mixer=this.modules.find(module=>module.type==='audioMixer');this.audioPort=mixer?`${mixer.id}.out`:null;
@@ -43,7 +45,21 @@ class AudioRenderer{
   exportRuntime(){return this.engine.exportRuntime(this.context);}
   renderBlock(output,startTime,sampleRate,{paused=false}={}){
     if(paused||!this.audioPort){output.fill(0);return output;}
-    this.engine.withContext(this.context,()=>{for(let index=0;index<output.length;index++)output[index]=signalNumber(this.engine.signal(this.audioPort,startTime+index/sampleRate));});
+    this.engine.withContext(this.context,()=>{
+      const samplePeriod=1/sampleRate;let index=0;
+      while(index<output.length){
+        const time=startTime+index*samplePeriod,{value,until}=this.engine.signalInterval(this.audioPort,time,this.intervalResult);let end=index+1;
+        if(until===Infinity)end=output.length;
+        else if(until>time+samplePeriod+EVENT_SPAN_EPSILON){
+          const firstInvalidSample=Math.ceil((until-EVENT_SPAN_EPSILON-startTime)*sampleRate);
+          end=Math.min(output.length,Math.max(end,firstInvalidSample));
+        }
+        const numericValue=signalNumber(value),length=end-index;
+        if(length>=MIN_FILL_SPAN)output.fill(numericValue,index,end);
+        else while(index<end)output[index++]=numericValue;
+        if(length>=MIN_FILL_SPAN)index=end;
+      }
+    });
     return output;
   }
   performanceSnapshot(options){return this.engine.performanceSnapshot(options);}

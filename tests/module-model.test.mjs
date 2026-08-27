@@ -81,6 +81,27 @@ function createAnalyzerMath(){
   return context;
 }
 
+function createAnalyzerRuntime(nextInterval){
+  const start=appSource.indexOf('function captureLogicAnalyzerFrame');
+  const end=appSource.indexOf('function drawLogicAnalyzer');
+  assert.notEqual(start,-1,'No se encontró la captura por eventos del analizador');
+  assert.notEqual(end,-1,'No se encontró el final de la captura por eventos');
+  const targets=Array.from({length:6},(_,index)=>`scope.out${index+1}`),captureTimes=[];let budgetClock=0;
+  const context={
+    state:{scopeTargets:targets},logicAnalyzerHistory:[],logicAnalyzerIntervals:[],logicAnalyzerLastTime:0,logicAnalyzerTargetSignature:targets.join('|'),
+    logicAnalyzerWindow:()=>.02,logicAnalyzerSampleRate:()=>6000,logicAnalyzerFrameBudgetMs:3,logicAnalyzerEventEpsilon:1e-12,
+    performance:{now:()=>budgetClock++},withSignalContext:(_name,callback)=>callback(),syncSignalRuntime:()=>{},
+    resetLogicAnalyzer(){this.logicAnalyzerHistory.length=0;this.logicAnalyzerIntervals.length=0;this.logicAnalyzerLastTime=null;this.logicAnalyzerTargetSignature='';},
+    signalIntervals(ids,time,results){
+      captureTimes.push(time);results.length=ids.length;
+      for(let index=0;index<ids.length;index++){const result=results[index]||{};result.value=(Math.round(time*1000)+index)%2;result.until=typeof nextInterval==='function'?nextInterval(time,index):nextInterval;results[index]=result;}
+      return results;
+    }
+  };
+  vm.createContext(context);vm.runInContext(appSource.slice(start,end),context);
+  context.captureTimes=captureTimes;context.resetBudgetClock=()=>{budgetClock=0;};return context;
+}
+
 function createScopeResizeMath(){
   const start=appSource.indexOf('function scopeResizeDimensions');
   const end=appSource.indexOf('const scopeResizeObserver');
@@ -647,6 +668,29 @@ test('El patch Rungler realimenta dos osciladores y produce un CV escalonado rep
   assert.ok(cached.engine.performanceSnapshot().eventCacheHits>0,'La realimentación stateful debe conservar intervalos reutilizables');
 });
 
+test('La resolución conjunta memoriza predicciones sin alterar las seis señales del Rungler',()=>{
+  const template=createRunglerTemplate(),targets=template.scopeTargets,memoized=createModel(template.builder.modules,{eventCaching:true,predictionMemoization:true}),reference=createModel(template.builder.modules,{eventCaching:true,predictionMemoization:false});
+  connectAll(memoized,template.userCables);connectAll(reference,template.userCables);
+  let memoizedNetworkWalks=0,referenceNetworkWalks=0;
+  const memoizedNextNetworkChange=memoized.engine._nextNetworkChange,referenceNextNetworkChange=reference.engine._nextNetworkChange;
+  memoized.engine._nextNetworkChange=function(...args){memoizedNetworkWalks++;return memoizedNextNetworkChange.apply(this,args);};
+  reference.engine._nextNetworkChange=function(...args){referenceNetworkWalks++;return referenceNextNetworkChange.apply(this,args);};
+  const memoizedResults=targets.map(()=>({})),referenceResults=targets.map(()=>({})),identities=[...memoizedResults];
+  for(let sample=0;sample<=400;sample++){
+    const time=sample/2000;
+    memoized.engine.withContext('analyzer',()=>memoized.engine.signalIntervals(targets,time,memoizedResults));
+    reference.engine.withContext('analyzer',()=>reference.engine.signalIntervals(targets,time,referenceResults));
+    for(let index=0;index<targets.length;index++){
+      assert.equal(memoizedResults[index],identities[index],'El batch debe reutilizar sus objetos resultado');
+      assertEquivalentSignal(memoizedResults[index].value,referenceResults[index].value,`${targets[index]} @ ${sample}`);
+      assert.equal(Number.isFinite(memoizedResults[index].until),Number.isFinite(referenceResults[index].until),`Intervalo finito de ${targets[index]} @ ${sample}`);
+      if(Number.isFinite(memoizedResults[index].until))assert.ok(Math.abs(memoizedResults[index].until-referenceResults[index].until)<1e-9,`Próximo evento de ${targets[index]} @ ${sample}`);
+    }
+  }
+  assert.ok(memoized.engine.performanceSnapshot().predictionCacheHits>0,'Las dependencias compartidas deben reutilizar predicciones dentro del batch');
+  assert.ok(memoizedNetworkWalks<referenceNetworkWalks,`La memoización debe reducir recorridos de red (${memoizedNetworkWalks} vs ${referenceNetworkWalks})`);
+});
+
 test('CD4017 cuenta flancos, inhibe en HIGH, resetea en HIGH y genera Carry Out',()=>{
   const counter={id:'counter',type:'4017',params:{}};
   const model=createModel([logic,clock,counter]);
@@ -982,6 +1026,46 @@ test('AudioRenderer genera bloques fuera del DOM y respeta pausa y parámetros',
   renderer.renderBlock(output,.03,48000);assert.ok(output.some(value=>value>0)&&output.some(value=>value<0),'Un cambio de topología en reproducción debe reemplazar la fuente del mixer');
 });
 
+test('AudioRenderer agrupa intervalos constantes sin cambiar ninguna muestra',()=>{
+  const modules=[
+    {id:'clock',type:'clock',params:{freq:1725.0416666666672,shape:.5}},
+    {id:'divider',type:'4040',params:{}},{id:'counter',type:'4017',params:{}},
+    {id:'mux',type:'4051',params:{}},
+    {id:'audio',type:'audioMixer',params:{gain1:.8,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ],cables=[
+    ['clock.out','divider.clock'],['clock.out','counter.clock'],
+    ['divider.q2','mux.selectA'],['divider.q3','mux.selectB'],['divider.q4','mux.selectC'],
+    ...Array.from({length:8},(_,channel)=>[`counter.q${channel+1}`,`mux.ch${channel}`]),
+    ['mux.common','counter.reset'],['counter.q0','audio.in1']
+  ],optimized=createAudioRenderer(modules,cables),reference=createAudioRenderer(modules,cables),actual=new Float32Array(12000),expected=new Float32Array(actual.length);
+  let spanReads=0;const readInterval=optimized.engine.signalInterval.bind(optimized.engine);optimized.engine.signalInterval=(...args)=>{spanReads++;return readInterval(...args);};
+  optimized.renderBlock(actual,0,48000);
+  reference.engine.withContext('audio',()=>{for(let index=0;index<expected.length;index++)expected[index]=reference.engine.signal('audio.out',index/48000);});
+  assert.deepEqual(actual,expected,'Agrupar muestras debe conservar bordes, reset y conmutación bidireccional exactamente');
+  assert.ok(spanReads<actual.length/4,`El bloque debe requerir muchos menos accesos al motor: ${spanReads}/${actual.length}`);
+});
+
+test('AudioRenderer conserva gate, trigger y CV rápido a través de bloques consecutivos',()=>{
+  const modules=[
+    {id:'gateClock',type:'clock',params:{freq:37,shape:.5}},
+    {id:'modulator',type:'40106',params:{osc1:113,osc2:53,osc3:89,osc4:137,osc5:211,osc6:347}},
+    {id:'attenuator',type:'attenuator',params:{gain1:.5,gain2:1,gain3:1,gain4:1}},
+    {id:'trigger',type:'gateTrigger',params:{pulse1:7,pulse2:20,pulse3:20,pulse4:20}},
+    {id:'voice',type:'4093',params:{oscA:701,oscB:47,oscC:173,oscD:61}},
+    {id:'audio',type:'audioMixer',params:{gain1:.8,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
+  ],cables=[
+    ['gateClock.out','trigger.in1'],['trigger.out1','voice.gateA'],['modulator.osc1','attenuator.in1'],['attenuator.out1','voice.cvA'],['voice.oscA','audio.in1']
+  ],optimized=createAudioRenderer(modules,cables),reference=createAudioRenderer(modules,cables),actual=new Float32Array(8192),expected=new Float32Array(actual.length),sampleRate=48000,quantum=128;
+  let spanReads=0;const readInterval=optimized.engine.signalInterval.bind(optimized.engine);optimized.engine.signalInterval=(...args)=>{spanReads++;return readInterval(...args);};
+  for(let offset=0;offset<actual.length;offset+=quantum){
+    optimized.renderBlock(actual.subarray(offset,offset+quantum),offset/sampleRate,sampleRate);
+    reference.engine.withContext('audio',()=>{for(let index=offset;index<offset+quantum;index++)expected[index]=reference.engine.signal('audio.out',index/sampleRate);});
+  }
+  const mismatch=actual.findIndex((value,index)=>value!==expected[index]);
+  assert.equal(mismatch,-1,`Los intervalos deben preservar fase, flancos y CV entre quantums; primera diferencia en ${mismatch} (${actual[mismatch]} !== ${expected[mismatch]})`);
+  assert.ok(spanReads<actual.length*.75,`Gate/CV debe ahorrar consultas sin forzar intervalos dudosos: ${spanReads}/${actual.length}`);
+});
+
 test('La telemetría de audio agrega carga, picos y bloques excedidos sin medir por muestra',()=>{
   const {AudioDiagnosticsAccumulator}=createAudioRendererApi(),diagnostics=new AudioDiagnosticsAccumulator();
   assert.equal(diagnostics.record(1,128,48000),true);assert.equal(diagnostics.record(3,128,48000),true);assert.equal(diagnostics.shouldReport(),false);
@@ -993,8 +1077,8 @@ test('La telemetría de audio agrega carga, picos y bloques excedidos sin medir 
 
 test('AudioWorklet reporta diagnóstico agregado y ScriptProcessor queda como fallback',()=>{
   assert.match(audioWorkletSource,/registerProcessor\('lunetta-audio',LunettaAudioProcessor\)/);
-  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=10'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js?v=2'"));
-  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=3')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
+  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=13'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js?v=4'"));
+  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=6')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
   assert.ok(appSource.includes('createLegacyAudioProcessor()'),'La transición debe conservar fallback para orígenes sin AudioWorklet');
   assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime:visualRuntimeAt(time)'),'El Worklet debe iniciar con el runtime visual sincronizado');
   for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),'Falta manejar '+message+' en el Worklet');
@@ -1173,7 +1257,7 @@ test('El builder usa un canvas libre y protoboards repetidas sólo como fondo',(
 });
 
 test('El analizador es flotante, movible, redimensionable y TIME/DIV adapta el muestreo',()=>{
-  const context=createAnalyzerMath(),analyzer=context.analyzer,resizeScope=createScopeResizeMath();
+  const context=createAnalyzerMath(),analyzer=context.analyzer,resizeScope=createScopeResizeMath(),eventDriven=createAnalyzerRuntime(()=>.01),budgeted=createAnalyzerRuntime(time=>time+.001);
   assert.equal(analyzer.logicAnalyzerDivisions,10);
   context.state.scopeTimeDiv=.0005;
   assert.equal(analyzer.logicAnalyzerWindow(),.005);
@@ -1192,6 +1276,15 @@ test('El analizador es flotante, movible, redimensionable y TIME/DIV adapta el m
   assert.ok(appSource.includes('const scopeResizeObserver=new ResizeObserver'));
   assert.ok(appSource.includes("pushHistory('mover analizador')"),'El movimiento debe poder deshacerse');
   assert.ok(appSource.includes("pushHistory('redimensionar analizador')"),'El resize explícito debe poder deshacerse');
+  assert.ok(appSource.includes('const logicAnalyzerFrameBudgetMs=3'),'La captura debe tener un presupuesto explícito por frame');
+  assert.ok(appSource.includes('signalIntervals(state.scopeTargets,time,logicAnalyzerIntervals)'),'Las seis trazas deben resolverse juntas y reutilizar sus intervalos');
+  assert.ok(appSource.includes('performance.now()-startedAt>=logicAnalyzerFrameBudgetMs'),'La captura debe ceder control al agotar su presupuesto');
+  assert.ok(appSource.includes('const nextEvent=nextLogicAnalyzerEvent(logicAnalyzerLastTime,step)'),'El cursor debe avanzar al próximo evento previsto');
+  assert.ok(!appSource.includes('sampleTimes=[]'),'El analizador no debe reconstruir una grilla completa de muestras por frame');
+  assert.ok(appSource.includes('logicAnalyzerIntervals.length=0;logicAnalyzerLastTime=null'),'Reset debe descartar también las predicciones visuales');
+  eventDriven.updateLogicAnalyzer(.009);assert.deepEqual(eventDriven.captureTimes,[0],'Un intervalo constante debe saltar toda la grilla intermedia');assert.equal(eventDriven.logicAnalyzerLastTime,.009);
+  budgeted.updateLogicAnalyzer(.01);assert.equal(budgeted.captureTimes.length,3,'El frame debe detenerse al consumir sus 3 ms cooperativos');assert.ok(Math.abs(budgeted.logicAnalyzerLastTime-.002)<1e-12);
+  budgeted.resetBudgetClock();budgeted.updateLogicAnalyzer(.01);assert.equal(budgeted.captureTimes.length,5,'El siguiente frame debe continuar el trabajo pendiente');assert.ok(Math.abs(budgeted.logicAnalyzerLastTime-.004)<1e-12);
   assert.ok(appSource.includes("patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight','scopeX','scopeY']"),'Posición, tamaño y escala deben persistir en templates');
 });
 
