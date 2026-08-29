@@ -91,6 +91,14 @@ Las redes pueden entregar LOW (`0`), HIGH (`1`), alta impedancia (`Z`), contenci
 
 Al hacer clic en una salida se la selecciona para patchear y también se la agrega al analizador lógico. Se pueden observar hasta seis señales simultáneas. Cada traza se puede quitar desde su etiqueta y `LIMPIAR` vacía el conjunto completo sin modificar el patch. El botón `✥` de la esquina superior permite mover el panel por el canvas; siempre se dibuja por encima de módulos y cables. Los cuatro tiradores de esquina permiten cambiar su tamaño. Movimiento y resize se pueden deshacer con `Ctrl+Z` y se guardan dentro del template. `TIME/DIV` controla diez divisiones horizontales; en las escalas más cortas la resolución de respaldo sube automáticamente hasta 24 kHz para representar correctamente señales rápidas de hasta 1800 Hz. La captura avanza directamente entre próximos eventos conocidos y resuelve las seis trazas como un lote; las redes inciertas conservan el muestreo de respaldo. Un presupuesto cooperativo de 3 ms por frame impide que una captura compleja bloquee el canvas y continúa el trabajo pendiente en cuadros posteriores.
 
+## Interfaz responsive y táctil
+
+En pantallas de hasta 760 px —y en dispositivos táctiles de hasta 1024 px— el panel lateral se convierte en un drawer y el canvas ocupa todo el viewport. El transporte permanece accesible en una barra flotante inferior. La superficie mantiene 1250 px lógicos independientemente del teléfono: pan con un dedo desplaza el área de trabajo y la pinza o los botones `− / + / 1:1` cambian sólo su escala visual entre 45 % y 150 %. Coordenadas, cables y templates no se reescriben al hacer zoom.
+
+El patcheo admite arrastre y también dos toques: primero una salida/I/O y después una entrada/I/O. Un cable seleccionado muestra `ELIMINAR CABLE`, además del doble toque. Las áreas táctiles de jacks, botones y tiradores del analizador son mayores; una perilla sigue el movimiento vertical y una pulsación de 450 ms activa el ajuste fino que en escritorio se obtiene con `Shift`. El analizador puede minimizarse desde `—` y expandirse con `+`.
+
+En Mobile la presentación de LEDs y analizador se limita a 30 cuadros/s sin modificar el `AudioWorklet`. Al ocultar o bloquear la página, el contexto de audio se suspende; al volver aparece `REANUDAR AUDIO` para cumplir con el gesto requerido por los navegadores y resincronizar el runtime.
+
 ## Motor de señales — Etapa 1.5
 
 El motor vive en `signal-engine.js`, separado del DOM y del patch serializable. Los cables son aristas de red sin dirección y se compilan en redes indexadas con puertos `input`, `output` e `io`; esto permite conducción bidireccional sin duplicar entradas y salidas. Fases, contadores, registros de desplazamiento, eventos y caches permanecen en un runtime independiente.
