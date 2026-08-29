@@ -58,6 +58,12 @@ Todos los módulos se renderizan como hermanos en `.module-layer`. Por eso puede
 
 El shell ocupa exactamente el viewport y bloquea el scroll del documento. `.sidebar` y `.workspace` son las dos únicas regiones desplazables: cada una usa su propio `overflow` y `overscroll-behavior`, de modo que recorrer la paleta y los templates no cambia la posición del canvas ni viceversa.
 
+`mobileLayoutQuery` activa el modo responsive hasta 760 px y también hasta 1024 px cuando el dispositivo declara `pointer: coarse`, cubriendo teléfonos horizontales. `.sidebar` pasa a ser un drawer modal gobernado por `#sidebarToggle`, `#sidebarClose` y `#sidebarBackdrop`; el transporte original se reutiliza como barra inferior desplazable. No existen copias Mobile de controles ni IDs duplicados.
+
+`#canvasViewport` reserva la huella visual y `#customBoards` conserva un plano lógico de 1250 px. `state.canvasScale` sólo existe en runtime, se limita a 0,45–1,5 y nunca entra en templates. `applyCanvasScale()` transforma el stage y dimensiona su viewport; `setCanvasScale()` mantiene bajo el centro de la pinza el mismo punto lógico. Pan y pinch comienzan exclusivamente sobre el fondo, no sobre módulos, jacks, cables, osciloscopio o controles. Drop y movimiento dividen los deltas físicos por `effectiveCanvasScale()`, por lo que guardar un patch conserva las mismas coordenadas con cualquier zoom.
+
+En punteros táctiles, dos taps completan salida/I/O → entrada/I/O; un doble tap elimina el cable y `#deleteCableBtn` ofrece una acción explícita cuando queda seleccionado. `bindKnob()` activa ajuste fino después de mantener 450 ms sin desplazarse y conserva `Shift` en escritorio. El osciloscopio usa `scopeCollapsed` sólo como estado visual efímero. La animación visual baja a 30 fps en Mobile/coarse pointer y se omite al ocultar la página o minimizar el analizador; el renderer de audio no cambia de frecuencia.
+
 Los módulos se crean desde `#modulePalette`; no hay selector desplegable de tipo. `renderModulePalette()` genera veinticinco tarjetas cuadradas desde `moduleCatalog` y `modulePaletteMeta`.
 
 - Arrastrar una tarjeta sobre el canvas resalta el área y la agrega en la posición de drop.
@@ -371,6 +377,8 @@ El contexto `audio` conserva los contadores livianos de rendimiento y la resoluc
 
 Al iniciar o realinear audio, `visualRuntimeAt()` avanza la salida de audio visual al tiempo canónico, exporta su runtime y lo envía junto con el offset. Pausa, continuación y reset vuelven a sincronizarlo. Si el navegador/origen no ofrece AudioWorklet o `addModule()` falla, `createLegacyAudioProcessor()` conserva `ScriptProcessorNode` como fallback; ambos backends usan el mismo cache por eventos y la misma línea temporal.
 
+En Mobile o punteros coarse, `visibilitychange` suspende explícitamente el `AudioContext` al ocultar/bloquear la página y marca `audioInterrupted`. Al volver no intenta eludir las políticas del navegador: `#audioBtn` muestra `REANUDAR AUDIO`, el siguiente gesto ejecuta `resumeInterruptedAudio()` y `alignAudioTimeline()` resincroniza el runtime. Detener audio manualmente limpia esa interrupción.
+
 Para desarrollo, abrir mediante `http://localhost` o `http://127.0.0.1`; el bind del servidor puede seguir siendo `0.0.0.0`. Si se visita literalmente `http://0.0.0.0`, el navegador no expone AudioWorklet y la aplicación anuncia/usa el fallback. Un despliegue remoto necesita HTTPS.
 
 Cuando hay audio activo, los indicadores visuales usan una cola corta y `getOutputTimestamp()` o la latencia informada por el navegador para representar el instante que realmente se está oyendo. Esto evita que el gate visible del 4093 aparezca varios pasos separado del LED del 4017.
@@ -532,6 +540,9 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - exportación/importación JSON versionada, validación, renombrado de duplicados y protección de `base`;
 - geometría 1:1 del SVG de cables dentro del canvas desplazable.
 - scroll sin reconstrucción del SVG y redibujado agrupado a un frame durante resize/arrastre.
+- drawer Mobile sin controles duplicados, canvas lógico escalable, pan/pinch, módulo agregado por toque y coordenadas invariantes bajo zoom;
+- patcheo táctil por dos taps, borrado visible de cable, osciloscopio minimizable y ajuste fino por pulsación larga;
+- suspensión/reanudación explícita de audio Mobile y presentación visual limitada a 30 fps sin alterar AudioWorklet.
 
 ## Checklist visual y de interacción
 
@@ -564,7 +575,11 @@ Después de cambios en UI:
 25. Agregar Switch Matrix; cerrar un cruce, pasar un clock fila↔columna, abrirlo y confirmar `Z`; cerrar varios cruces y comprobar que forman la misma red.
 26. Recorrer en orden los nueve ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `4017-en-cadena`, observar el traspaso del primer monitor al segundo y el reinicio conjunto; en `Rungler`, observar varios niveles del DAC en el analizador, modulación no periódica y OSC2 como única voz directa. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
 27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Esperar una ventana y comprobar backend, rate, budget, render, picos, overruns, `CALL GAP`, `JITTER`, gaps mayores a un quantum y contadores en `DIAGNÓSTICO DE AUDIO`; reiniciar los picos. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar, verificando que esas discontinuidades intencionales no aparezcan como gaps de agenda.
-28. Revisar errores de consola.
+28. En 320×700 y 390×844, abrir/cerrar el drawer, comprobar que el canvas use todo el ancho y agregar una tarjeta por toque; el drawer debe cerrarse sin mover el módulo fuera del plano lógico.
+29. En Mobile, desplazar el fondo con un dedo, cambiar zoom con pinza y botones, mover un módulo bajo 80 % y confirmar que sus coordenadas guardadas no se escalen. Probar también un teléfono horizontal coarse de hasta 1024 px.
+30. Conectar por salida → entrada usando dos taps, seleccionar el cable y borrarlo con el botón flotante; comprobar doble tap y que tocar jacks no desplace el canvas.
+31. Mantener una perilla 450 ms para activar ajuste fino, minimizar/expandir el analizador y ocultar/mostrar la página con audio activo; debe pedir `REANUDAR AUDIO` y realinear sin reiniciar el patch.
+32. Revisar errores de consola.
 
 ## Invariantes para cambios futuros
 

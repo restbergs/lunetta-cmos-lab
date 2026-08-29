@@ -2,14 +2,15 @@
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <title>Lunetta CMOS Lab</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css?v=43" />
+  <link rel="stylesheet" href="styles.css?v=44" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
+      <button id="sidebarToggle" class="mobile-menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Abrir panel del laboratorio">☰</button>
       <div class="brand">
         <div class="brand-mark">◫</div>
         <div>
@@ -29,7 +30,8 @@
       </div>
     </header>
 
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar" aria-label="Panel del laboratorio">
+      <div class="mobile-sidebar-head"><b>CONTROLES DEL LAB</b><button id="sidebarClose" type="button" aria-label="Cerrar panel del laboratorio">×</button></div>
       <div class="side-section">
         <div class="side-label">PATCHING</div>
         <div class="legend-row"><span class="dot out"></span> salida</div>
@@ -101,6 +103,7 @@
         <div class="hint builder-hint">El canvas es libre: las protoboards son una referencia visual de fondo. Arrastrá una tarjeta y soltala en cualquier posición, o hacé clic para agregarla automáticamente. En frecuencias, mantené <b>Shift</b> para ajustar de a 1 Hz en AUDIO o 0,01 Hz en LFO.</div>
       </div>
     </aside>
+    <button id="sidebarBackdrop" class="sidebar-backdrop" type="button" tabindex="-1" aria-label="Cerrar panel del laboratorio"></button>
 
     <main class="workspace" id="workspace">
       <svg id="cables" class="cables" aria-label="Cables del patch"></svg>
@@ -111,8 +114,15 @@
         </div>
       </div>
 
+      <div class="canvas-zoom-controls" role="group" aria-label="Zoom del canvas">
+        <button id="canvasZoomOut" type="button" aria-label="Alejar canvas">−</button>
+        <output id="canvasZoomRead" aria-live="polite">100%</output>
+        <button id="canvasZoomIn" type="button" aria-label="Acercar canvas">+</button>
+        <button id="canvasZoomReset" type="button">1:1</button>
+      </div>
+
       <div class="scope-card">
-        <div class="scope-toolbar"><button id="scopeMoveHandle" class="scope-move-handle" type="button" aria-label="Mover analizador por el canvas" title="Mover analizador">✥</button><span>ANALIZADOR LÓGICO</span><div class="scope-time-control"><label for="scopeTimeDiv">TIME/DIV</label><select id="scopeTimeDiv" aria-label="Tiempo por división"><option value="0.0005">0,5 ms</option><option value="0.001">1 ms</option><option value="0.002">2 ms</option><option value="0.005">5 ms</option><option value="0.01">10 ms</option><option value="0.02">20 ms</option><option value="0.05" selected>50 ms</option><option value="0.1">100 ms</option><option value="0.2">200 ms</option></select></div><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button></div>
+        <div class="scope-toolbar"><button id="scopeMoveHandle" class="scope-move-handle" type="button" aria-label="Mover analizador por el canvas" title="Mover analizador">✥</button><span>ANALIZADOR LÓGICO</span><div class="scope-time-control"><label for="scopeTimeDiv">TIME/DIV</label><select id="scopeTimeDiv" aria-label="Tiempo por división"><option value="0.0005">0,5 ms</option><option value="0.001">1 ms</option><option value="0.002">2 ms</option><option value="0.005">5 ms</option><option value="0.01">10 ms</option><option value="0.02">20 ms</option><option value="0.05" selected>50 ms</option><option value="0.1">100 ms</option><option value="0.2">200 ms</option></select></div><button id="clearScopeBtn" type="button" disabled>LIMPIAR</button><button id="scopeCollapseBtn" class="scope-collapse-button" type="button" aria-expanded="true" aria-label="Minimizar analizador">—</button></div>
         <canvas id="scope" width="470" height="156"></canvas>
         <div id="scopeTraces" class="scope-traces" aria-label="Señales observadas"></div>
         <div class="scope-meta"><span id="scopeWindowLabel">10 DIV · 50 ms/DIV · LOW / HIGH / Z / X</span><span id="scopeLabel">SIN SEÑAL</span></div>
@@ -122,13 +132,14 @@
         <button class="scope-resize-handle se" type="button" data-scope-resize="se" aria-label="Redimensionar analizador desde la esquina inferior derecha"></button>
       </div>
 
-      <div id="customBoards" aria-live="polite"></div>
+      <div id="canvasViewport" class="canvas-viewport"><div id="customBoards" aria-live="polite"></div></div>
+      <button id="deleteCableBtn" class="mobile-cable-delete" type="button" disabled>ELIMINAR CABLE</button>
       <div class="footer-note"><span>V1 · DIGITAL LOGIC + CV APPROXIMATION</span><span>Click cable: select · double click / Supr: remove</span><span id="patchCount">0 cables</span></div>
     </main>
   </div>
 
   <script src="signal-engine.js?v=13"></script>
   <script src="audio-renderer.js?v=5"></script>
-  <script src="app.js?v=57"></script>
+  <script src="app.js?v=58"></script>
 </body>
 </html>

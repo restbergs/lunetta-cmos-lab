@@ -1107,7 +1107,7 @@ test('AudioWorklet reporta diagnóstico agregado y ScriptProcessor queda como fa
   assert.ok(appSource.includes('state.audioDiagnosticGapPeakMs=Math.max'),'El gap máximo debe conservarse entre ventanas');assert.ok(appSource.includes('state.audioDiagnosticGapPeakMs=0'),'Reiniciar diagnóstico debe limpiar el pico de cadencia');
   assert.ok(audioWorkletSource.includes("message.type==='resetDiagnostics'"));
   for(const id of ['audioDiagStatus','audioDiagBackend','audioDiagDevice','audioDiagBudget','audioDiagRender','audioDiagPeak','audioDiagOverruns','audioDiagCadence','audioDiagJitter','audioDiagLate','audioDiagGapPeak','audioDiagSolves','audioDiagCache','audioDiagFeedback','resetAudioDiagBtn'])assert.ok(indexSource.includes('id="'+id+'"'),'Falta el indicador '+id);
-  assert.ok(appSource.includes('updateUndoButton();updateAudioBtn();animate()'),'El diagnóstico del botón debe inicializarse antes de reproducir');
+  assert.ok(appSource.includes('updateUndoButton();updateAudioBtn();syncResponsiveLayout();animate()'),'El diagnóstico y el layout responsive deben inicializarse antes de reproducir');
 });
 
 test('Clock, 4093 y 40106 alternan de forma reversible entre AUDIO y LFO',()=>{
@@ -1152,10 +1152,21 @@ test('El scroll no reconstruye cables y los redibujados frecuentes se agrupan po
   assert.ok(appSource.includes('let cableDrawFrame=0'));
   assert.ok(appSource.includes('if(cableDrawFrame)return;'),'El scheduler debe admitir un solo frame pendiente');
   assert.ok(appSource.includes('cancelAnimationFrame(cableDrawFrame)'),'Un dibujo inmediato debe cancelar el frame redundante');
-  assert.ok(appSource.includes("window.addEventListener('resize',()=>{applyScopePosition();scheduleCableDraw();})"),'Resize debe realinear el analizador y agrupar el redibujado de cables');
+  assert.ok(appSource.includes("window.addEventListener('resize',syncResponsiveLayout)"),'Resize debe realinear el layout y agrupar el redibujado de cables');
   assert.ok(appSource.includes('builderDrag.element.style.top=`${builderDrag.module.y}px`')&&appSource.includes('stage.style.height=`${canvasStageHeight()}px`;scheduleCableDraw()'),'Mover módulos debe agrupar redibujados');
   assert.ok(!appSource.includes("addEventListener('scroll'"),'El SVG comparte las coordenadas del canvas y no debe redibujarse al hacer scroll');
   assert.ok(appSource.includes("el.addEventListener('wheel'"),'La optimización no debe quitar el control de perillas con la rueda');
+});
+
+test('Mobile comparte el laboratorio con drawer, pan, zoom y controles táctiles',()=>{
+  for(const id of ['sidebarToggle','sidebarClose','sidebarBackdrop','canvasViewport','canvasZoomOut','canvasZoomRead','canvasZoomIn','canvasZoomReset','deleteCableBtn','scopeCollapseBtn'])assert.ok(indexSource.includes(`id="${id}"`),`Falta ${id} en la interfaz responsive`);
+  assert.match(stylesSource,/@media \(max-width:760px\), \(max-width:1024px\) and \(pointer:coarse\)/);assert.ok(stylesSource.includes('.mobile-sidebar-open .sidebar')&&stylesSource.includes('.workspace{grid-column:1;grid-row:2'),'El drawer debe liberar el canvas completo');
+  assert.ok(appSource.includes("const mobileLayoutQuery=window.matchMedia('(max-width: 760px), ((max-width: 1024px) and (pointer: coarse))')"));assert.ok(appSource.includes('function setCanvasScale(value,{clientX=null,clientY=null,announceResult=false}={})'));
+  assert.ok(appSource.includes("event.pointerType!=='touch'||!canvasGestureTarget(event.target)"),'Pan y pinza deben limitarse a punteros táctiles sobre el fondo');
+  assert.ok(appSource.includes('state.canvasScale*distance/canvasTouchGesture.lastDistance'),'La pinza debe convertir distancia en escala');
+  assert.ok(appSource.includes('const scale=effectiveCanvasScale(),dx=(event.clientX-builderDrag.startX)/scale'),'Mover módulos debe conservar coordenadas lógicas bajo zoom');
+  assert.ok(appSource.includes("touchFine=true")&&appSource.includes("el.classList.add('fine-adjusting')"),'La pulsación larga debe activar ajuste fino de perillas');
+  assert.ok(appSource.includes("state.audioInterrupted?'REANUDAR AUDIO'"));assert.ok(appSource.includes("document.addEventListener('visibilitychange'"),'Mobile debe suspender audio al salir y pedir reanudación por gesto');
 });
 
 test('El arranque restaura el último template seleccionado y usa base como fallback',()=>{
