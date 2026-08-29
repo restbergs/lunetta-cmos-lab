@@ -363,7 +363,9 @@ Web Audio genera bloques desde el mismo tiempo lógico mediante `audioTimeOffset
 
 El backend principal carga `lunetta-audio-worklet.js` con `audioWorklet.addModule()`. El Worklet posee su propio `AudioRenderer` y su propia instancia del motor; el hilo principal le envía patch completo cuando cambia la topología y parámetros compactos durante la interacción. Botones momentáneos y transporte usan mensajes separados. `GainNode` aplica volumen general y un suavizado corto fuera del renderer.
 
-`AudioDiagnosticsAccumulator` mide una vez por quantum el tiempo total de `renderBlock()`, lo compara con `frames / sampleRate` y agrega una ventana aproximada de un segundo. Sólo entonces el Worklet envía un mensaje `diagnostics`; nunca publica un mensaje por bloque ni instrumenta cada muestra. La ventana incluye carga media/máxima, bloques sobre presupuesto y un snapshot reiniciado de `signalSolves`, `driveComputes`, `eventCacheHits`, `predictionCacheHits`, `bridgeControlComputes`, `feedbackIterations` y `unstableSolves`. El panel conserva además un pico local hasta que el usuario lo reinicia.
+`AudioDiagnosticsAccumulator` mide una vez por quantum el tiempo total de `renderBlock()`, lo compara con `frames / sampleRate` y agrega una ventana aproximada de un segundo. También recibe el instante de entrada a `process()` y compara la separación real entre callbacks con `quantumFrames / sampleRate`: expone promedio/máximo de `callbackGap`, jitter absoluto, atraso positivo y cantidad de callbacks cuyo atraso supera `max(0,5 ms, 25 % del quantum)`. El primer callback después de init, pausa, sync, reset o reinicio manual queda fuera de la cadencia mediante `markDiscontinuity()`, evitando falsos picos intencionales. `snapshot({reset:true})` reinicia la ventana pero conserva la última referencia temporal para no perder un intervalo por segundo.
+
+Sólo al completar la ventana el Worklet envía un mensaje `diagnostics`; nunca publica un mensaje por bloque ni instrumenta cada muestra. La ventana incluye carga media/máxima, bloques sobre presupuesto, métricas de cadencia y un snapshot reiniciado de `signalSolves`, `driveComputes`, `eventCacheHits`, `predictionCacheHits`, `bridgeControlComputes`, `feedbackIterations` y `unstableSolves`. `CALL GAP`/`JITTER` son un proxy del scheduling observado dentro del navegador, no una confirmación directa de underrun en PipeWire/ALSA: Chromium puede pedir varios quantums consecutivos dentro de una misma ráfaga. El panel conserva por separado el pico de render y el gap máximo observado. `RENDER > BUDGET` identifica cálculo lento; un gap que alcanza la latencia total informada muestra `CADENCIA EN RIESGO`, mientras una ráfaga menor aparece como `CALLBACKS AGRUPADOS` sin declararla por sí sola un fallo.
 
 El contexto `audio` conserva los contadores livianos de rendimiento y la resolución completa de `X`/feedback, pero no reconstruye `lastDiagnostics` en cada solve: ese detalle sólo lo consulta la interfaz en el contexto `visual`. Así se evitan escrituras y copias de Sets dentro del Worklet sin cambiar el resultado audible ni la telemetría agregada.
 
@@ -426,7 +428,7 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 
 `normalizedCanvasModules()` admite el formato anterior con `boards` / `boardId`: suma un offset vertical por placa, elimina `boardId` y restaura cada módulo en el canvas global. Los nuevos guardados ya no serializan placas. Cargar un template reinicia la simulación para que todos sus módulos comiencen sincronizados.
 
-`defaultTemplates()` construye una biblioteca canónica formada por `base`, nueve patches didácticos y `Rungler`. `ensureDefaultTemplates()` elimina de `localStorage` cualquier copia homónima —comparando sin distinguir mayúsculas—, vuelve a insertar las versiones del código en su orden pedagógico y conserva después todos los templates propios:
+`defaultTemplates()` construye una biblioteca canónica formada por `base`, ocho patches didácticos y `Rungler`. `ensureDefaultTemplates()` elimina de `localStorage` cualquier copia homónima —comparando sin distinguir mayúsculas—, vuelve a insertar las versiones del código en su orden pedagógico y conserva después todos los templates propios. También elimina una copia histórica de `ByteBeat` sólo si coincide con la firma exacta del antiguo default, sin reservar ese nombre para templates futuros:
 
 1. `base`: Variable Clock, CD4040 y Audio Mixer sin cables.
 2. `01 · Primer pulso`: LFO, Fixed Logic y LEDs para distinguir pulso, HIGH y LOW.
@@ -437,10 +439,9 @@ La clave actual de `localStorage` es `lunetta-custom-templates-v6`. Un template 
 7. `melodias 5ta y ritmitos`: Variable Clock y CD4040 seleccionan mediante CD4051 qué paso reinicia el CD4017; Gate to Trigger, NOT y dos gates del 4093 forman las voces rítmicas.
 8. `sabroso`: Q1/Q3 pasan por XOR, Q2 se invierte y Q4 actúa directamente; esas ramas disparan tres gates del 4093 y OSC B automodula CV A.
 9. `4017-en-cadena`: Q9 del primer CD4017 inhibe su Clock y abre mediante AND el Clock del segundo; Q9 del segundo resetea el primero y Q0 del primero resetea el segundo.
-10. `ByteBeat`: Clock a 1800 Hz y CD4040 generan `t`; cinco XOR, dos AND, un OR y un NOT construyen ocho bits que alimentan LEDs y DAC R-2R antes del Audio Mixer.
-11. `Rungler`: CD40106, XOR, CD4015 encadenado A→B, DAC, buffer, atenuador, LEDs, Audio Mixer y feedback CV.
+10. `Rungler`: CD40106 con OSC1 en 10 Hz como clock y OSC2 en 334 Hz como única voz directa del Audio Mixer, XOR, CD4015 encadenado A→B, DAC, buffer, atenuador y feedback CV. No incluye monitor LED ni envía OSC1, Q4 B o DAC directamente al mixer. OSC1 lento es parte del default estable: acelerarlo aumenta proporcionalmente flancos stateful, cambios del DAC y actualizaciones de feedback.
 
-`canonicalTemplateNames` reserva esos once nombres. `isDefaultTemplate()` protege la biblioteca completa: se puede cargar, observar, modificar temporalmente y exportar, pero no sobrescribir con `GUARDAR CAMBIOS`, eliminar ni reutilizar su nombre en `GUARDAR COMO`. Para conservar una derivación hay que elegir un nombre propio. Esta reconstrucción canónica también actualiza automáticamente ejemplos antiguos cuando cambia su implementación.
+`canonicalTemplateNames` reserva esos diez nombres. `isDefaultTemplate()` protege la biblioteca completa: se puede cargar, observar, modificar temporalmente y exportar, pero no sobrescribir con `GUARDAR CAMBIOS`, eliminar ni reutilizar su nombre en `GUARDAR COMO`. Para conservar una derivación hay que elegir un nombre propio. Esta reconstrucción canónica también actualiza automáticamente ejemplos antiguos cuando cambia su implementación.
 
 La clave `lunetta-selected-template-v1` guarda solamente el nombre elegido en el selector; nunca duplica su patch. Cambiar el selector actualiza esa clave aunque todavía no se pulse `CARGAR`, de modo que un reload abre esa selección. `GUARDAR CAMBIOS` sobrescribe directamente el template indicado como `ACTUAL`, sin pedir otro nombre. `GUARDAR COMO` usa el campo de nombre, crea otro registro —o confirma antes de reemplazar uno homónimo— y lo convierte en actual. Ambos actualizan la selección persistida.
 
@@ -502,7 +503,6 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - patch `melodias 5ta y ritmitos`, con sus ocho rutas de reset seleccionable y dos ramas Gate to Trigger;
 - patch `sabroso`, con sus combinaciones XOR/NOT, tres gates y automodulación OSC B → CV A;
 - patch `4017-en-cadena`, con inhibición en Q9, clock condicionado por AND, resets cruzados y avance completo de ambos contadores;
-- patch `ByteBeat`, sus ocho expresiones booleanas, las 35 conexiones y una paleta amplia de códigos DAC durante el ciclo de diez bits;
 - patch Rungler completo, feedback CV stateful, niveles escalonados y equivalencia entre cache y evaluación fresca;
 - flancos, Reset, Clock Enable y Carry Out del CD4017;
 - regresión exacta `Clock → 4040 Q2 → 4017 Clock Enable`, con inhibición HIGH y reanudación LOW independiente del orden de evaluación;
@@ -521,9 +521,10 @@ Las pruebas cargan directamente `signal-engine.js`; no duplican sus fórmulas. C
 - renderizado de bloques de audio independiente del DOM, pausa explícita y actualización de parámetros;
 - renderizado por intervalos comparado muestra a muestra contra la ruta de referencia, incluyendo Reset realimentado por CD4051, quantums consecutivos, Gate to Trigger y CV rápido;
 - resolución conjunta de las seis trazas del Rungler comparada con predicciones sin memo y verificación de menos recorridos de red;
+- audio del Rungler comparado muestra a muestra con OSC1 en 10, 40, 127 y 334 Hz, sin feedback inestable;
 - captura del analizador por eventos con presupuesto cooperativo de 3 ms y fallback de resolución adaptativa;
 - carga de AudioWorklet, mensajes de sincronización y fallback ScriptProcessor;
-- telemetría agregada por segundo para carga de render, overruns, caché, bridges y feedback;
+- telemetría agregada por segundo para carga de render, overruns, cadencia/jitter de callbacks, caché, bridges y feedback;
 - selector reversible AUDIO 1–1800 Hz / LFO 0,01–10 Hz;
 - cálculo de control fino de 1 Hz o 0,01 Hz con `Shift` según el rango.
 - canvas global sin pertenencia de módulos a protoboards y normalización del layout anterior;
@@ -548,7 +549,7 @@ Después de cambios en UI:
 10. Probar Pausar → Reiniciar SIM → Continuar y observar que todos parten de fase cero.
 11. Conectar una salida Q del 4017 al gate del 4093 y comparar LED y apertura del oscilador.
 12. Seleccionar entre una y seis salidas y comprobar carriles separados, estado `Z`, borrado individual y `LIMPIAR`. Cambiar `TIME/DIV`, verificar una señal de 1800 Hz en 0,5 ms/div, mover el panel desde `✥`, comprobar que queda sobre módulos/cables y redimensionarlo desde las cuatro esquinas.
-13. Confirmar que `base`, los cinco ejemplos numerados, `melodias 5ta y ritmitos`, `sabroso`, `4017-en-cadena`, `ByteBeat` y `Rungler` muestran `SOLO LECTURA`, no permiten sobrescribir ni borrar y rechazan sus nombres en `GUARDAR COMO`. Derivar uno con otro nombre, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
+13. Confirmar que `base`, los cinco ejemplos numerados, `melodias 5ta y ritmitos`, `sabroso`, `4017-en-cadena` y `Rungler` muestran `SOLO LECTURA`, no permiten sobrescribir ni borrar y rechazan sus nombres en `GUARDAR COMO`. Derivar uno con otro nombre, modificarlo y sobrescribirlo con `GUARDAR CAMBIOS`; exportarlo, volver a importar el JSON y confirmar que aparece con sufijo `(importado)` sin reemplazar el original. Borrarlo con dos clics y verificar que el patch queda abierto sin guardar y que un reload carga `base`.
 14. Conectar HIGH al Reset del 4040 y comprobar que Q1–Q10 queden en LOW.
 15. Agregar un CD4066; comprobar sus ocho jacks I/O y cuatro controles, pasar un clock con CTRL HIGH y confirmar `Z` con CTRL LOW.
 16. Agregar un Buffer 4×4; conectar lógica, clock y CV a canales distintos, y comprobar sus cuatro copias sin interferencia entre ramas.
@@ -561,8 +562,8 @@ Después de cambios en UI:
 23. Agregar un DAC R-2R; conectar HIGH a B7 y B0, confirmar un CV aproximado de 0,506 y observar escalones al clockear los bits.
 24. Agregar Matrix Mixer; rutear una entrada a dos outputs con niveles distintos y confirmar que otra columna permanezca independiente.
 25. Agregar Switch Matrix; cerrar un cruce, pasar un clock fila↔columna, abrirlo y confirmar `Z`; cerrar varios cruces y comprobar que forman la misma red.
-26. Recorrer en orden los diez ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `4017-en-cadena`, observar el traspaso del primer monitor al segundo y el reinicio conjunto; en `ByteBeat`, observar los ocho bits, la salida escalonada y el cambio de patrón al recablear una expresión; en `Rungler`, observar los ocho LEDs, varios niveles del DAC, modulación no periódica y audio. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
-27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Esperar una ventana y comprobar backend, rate, budget, render, pico, overruns y contadores en `DIAGNÓSTICO DE AUDIO`; reiniciar el pico. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar.
+26. Recorrer en orden los nueve ejemplos educativos y comprobar el concepto principal de cada uno. En `melodias 5ta y ritmitos`, verificar el reset seleccionable y ambas voces; en `sabroso`, comprobar las tres voces y la automodulación; en `4017-en-cadena`, observar el traspaso del primer monitor al segundo y el reinicio conjunto; en `Rungler`, observar varios niveles del DAC en el analizador, modulación no periódica y OSC2 como única voz directa. Modificar cada default y confirmar que obliga a `GUARDAR COMO`.
+27. Abrir desde `localhost`, iniciar audio y confirmar `data-audio-backend="worklet"` / `data-audio-ready="true"` en `#audioBtn`. Esperar una ventana y comprobar backend, rate, budget, render, picos, overruns, `CALL GAP`, `JITTER`, gaps mayores a un quantum y contadores en `DIAGNÓSTICO DE AUDIO`; reiniciar los picos. Conectar un clock al Audio Mixer y probar Pausar → Reiniciar SIM → Continuar, verificando que esas discontinuidades intencionales no aparezcan como gaps de agenda.
 28. Revisar errores de consola.
 
 ## Invariantes para cambios futuros

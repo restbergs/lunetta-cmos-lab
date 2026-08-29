@@ -101,7 +101,7 @@ Además del cache por muestra, cada salida conserva su valor hasta el próximo c
 
 `audio-renderer.js` genera bloques sin depender del DOM. En vez de consultar necesariamente las 48.000 muestras, pide al motor pares `{valor, próximo cambio}` y rellena de una vez cada tramo demostrado como constante. Si la red contiene feedback o una dependencia cuyo intervalo no puede probarse, vuelve automáticamente a una muestra sin alterar la señal. `lunetta-audio-worklet.js` ejecuta ese renderer fuera del hilo principal y recibe snapshots de patch, parámetros, pulsadores y transporte. Al iniciar, pausar, continuar o reiniciar, el runtime visual se serializa transitoriamente para que audio, LEDs y secuenciadores conserven el mismo paso. Ese runtime nunca forma parte de los templates.
 
-El panel `DIAGNÓSTICO DE AUDIO` agrega mediciones dentro del Worklet durante un segundo y envía un único resumen por ventana. `RENDER AVG / MAX` se compara con el presupuesto de cada quantum; `OVER BUDGET` cuenta los bloques cuyo render superó ese límite. `PEAK HOLD` conserva el máximo hasta presionar `REINICIAR PICO`. Los contadores `SOLVES / DRIVES`, `CACHE / BRIDGES` y `FEEDBACK / INEST.` permiten distinguir una sobrecarga temporal de una red lógica costosa o inestable.
+El panel `DIAGNÓSTICO DE AUDIO` agrega mediciones dentro del Worklet durante un segundo y envía un único resumen por ventana. `RENDER AVG / MAX` se compara con el presupuesto de cada quantum; `OVER BUDGET` cuenta los bloques cuyo render superó ese límite. `CALL GAP` mide el tiempo de pared entre entradas consecutivas a `process()`, `JITTER` su diferencia absoluta respecto del quantum esperado y `GAPS > QUANTUM` cuenta separaciones que exceden al quantum en más de 25 % o 0,5 ms. Pausas y resincronizaciones se excluyen. Estas métricas describen el scheduling observado, pero el navegador puede procesar varios quantums en una ráfaga; por eso un gap individual no equivale a un underrun. `GAP PEAK HOLD` se compara con la latencia total informada para advertir `CADENCIA EN RIESGO`, mientras gaps menores pueden mostrarse simplemente como `CALLBACKS AGRUPADOS`. `PEAK HOLD` y `GAP PEAK HOLD` conservan sus máximos hasta presionar `REINICIAR PICOS`. Los contadores `SOLVES / DRIVES`, `CACHE / BRIDGES` y `FEEDBACK / INEST.` permiten distinguir una sobrecarga temporal de una red lógica costosa o inestable.
 
 La interfaz distingue jacks I/O violetas, que pueden iniciar o recibir un cable. La inferencia de frecuencia recorre las redes y mantiene una cota de transiciones potenciales a través de switches, de modo que los contadores no pierdan flancos cuando un camino bilateral se abre o cierra. CD4051, CD4066 y Switch Matrix usan esta infraestructura; el Rungler combina el mismo motor de eventos con registros y realimentación controlada.
 
@@ -127,7 +127,7 @@ La Switch Matrix no suma señales. Sus cuatro filas y cuatro columnas son jacks 
 
 ## Biblioteca de templates educativos
 
-Además de `base`, el laboratorio incluye diez patches ordenados de menor a mayor complejidad:
+Además de `base`, el laboratorio incluye nueve patches ordenados de menor a mayor complejidad:
 
 1. `01 · Primer pulso`: clock LFO, HIGH/LOW fijos y monitor LED.
 2. `02 · Divisiones binarias`: Clock → CD4040, ocho LEDs y mezcla audible de divisiones.
@@ -137,8 +137,7 @@ Además de `base`, el laboratorio incluye diez patches ordenados de menor a mayo
 6. `melodias 5ta y ritmitos`: reset variable del CD4017 mediante CD4051, divisiones del CD4040 y dos voces disparadas del 4093.
 7. `sabroso`: combinaciones XOR e invertidas de las divisiones del CD4040 disparan tres voces del 4093, una de ellas automodulada.
 8. `4017-en-cadena`: dos secuenciadores alternan mediante Clock Enable, una compuerta AND y resets cruzados; dos monitores muestran sus pasos.
-9. `ByteBeat`: un CD4040 funciona como contador `t`; ocho expresiones booleanas forman un byte visible en LEDs y audible mediante el DAC R-2R.
-10. `Rungler`: registro CD4015, XOR, DAC escalonado y feedback CV entre dos osciladores.
+9. `Rungler`: registro CD4015, XOR, DAC escalonado y feedback CV entre dos osciladores.
 
 Todos son canónicos y de solo lectura. Se pueden cargar, modificar temporalmente y exportar, pero `GUARDAR CAMBIOS` y `ELIMINAR` quedan bloqueados. Para conservar una variación hay que escribir un nombre propio y usar `GUARDAR COMO`; los nombres de la biblioteca quedan reservados.
 
@@ -148,15 +147,11 @@ El primer CD4017 recibe el Clock principal. Al alcanzar Q9, esa salida activa su
 
 Este patch encadena ambos secuenciadores mediante inhibición y resets cruzados, no mediante Carry Out. Es útil para visualizar una máquina de estados construida únicamente con niveles CMOS y para experimentar recableando el punto de transferencia o los pasos observados.
 
-## Template ByteBeat
-
-`ByteBeat` usa el CD4040 como contador temporal de diez bits y construye el byte de salida con `B7=Q8 XOR Q10`, `B6=Q7 XOR Q9`, `B5=Q6 AND Q8`, `B4=Q5 XOR Q7`, `B3=Q4 OR Q9`, `B2=Q3 XOR Q6`, `B1=Q2 AND NOT Q8` y `B0=Q1 XOR Q5`. Los ocho resultados alimentan simultáneamente el DAC R-2R y el monitor LED; el DAC convierte el código 0–255 a una señal escalonada que el Audio Mixer centra en bipolar.
-
-Es un bytebeat lógico adaptado a las piezas disponibles, no una implementación literal de las fórmulas aritméticas habituales: el laboratorio todavía no tiene multiplicadores, sumadores ni shifts programables y su clock máximo es 1800 Hz. Aun así conserva la idea esencial de convertir el contador `t` mediante operaciones bit a bit en audio digital crudo. Cambiar el clock o recablear cualquiera de las ocho expresiones genera otras familias de patrones.
-
 ## Template Rungler
 
-`Rungler` usa dos osciladores del CD40106: uno clockea ambas mitades del CD4015 y el otro entra a un XOR junto con el último bit del registro. El XOR realimenta Data A, Q4 A alimenta Data B y tres bits altos forman un CV escalonado mediante el DAC R-2R. Dos copias atenuadas de ese CV modulan los dos osciladores, cerrando el lazo; un buffer evita depender de fan-out implícito y ocho LEDs muestran el registro completo.
+`Rungler` usa dos osciladores del CD40106: OSC1 queda inicialmente en 10 Hz y clockea ambas mitades del CD4015; OSC2 queda en 334 Hz, entra a un XOR junto con el último bit del registro y es la única voz conectada directamente al Audio Mixer. El XOR realimenta Data A, Q4 A alimenta Data B y tres bits altos forman un CV escalonado mediante el DAC R-2R. Dos copias atenuadas de ese CV modulan los dos osciladores, cerrando el lazo; un buffer distribuye las ramas sin depender de fan-out implícito. El patch default no conecta OSC1, Q4 B ni el DAC directamente al mixer y no incluye monitor LED.
+
+OSC1 se mantiene deliberadamente lento: cada aumento multiplica los flancos del registro, cambios del DAC y actualizaciones del feedback CV. El patch sigue siendo lógicamente válido a frecuencias mayores, pero la carga crece con la densidad de eventos y puede alcanzar antes el límite de tiempo real en equipos modestos.
 
 El patch está pensado como punto de partida educativo, no como reproducción eléctrica exacta del circuito de Rob Hordijk. Para experimentar sin alterar el original, cargarlo, modificarlo y derivarlo con `GUARDAR COMO`.
 

@@ -2,7 +2,7 @@ const state = {
   masterLevel:.58,audio:false,simulationPaused:false,pausedSimulationTime:0,
   selected:null,userCables:[],selectedCable:null,scopeTarget:'silence',scopeTargets:[],templateName:null,
   scopeTimeDiv:.05,scopeWidth:470,scopeHeight:225,scopeX:null,scopeY:null,
-  ctx:null,processor:null,gain:null,audioBackend:null,audioStarting:false,audioReady:false,audioTimeOffset:0,audioRevision:0,audioDiagnostics:null,audioDiagnosticPeakMs:0
+  ctx:null,processor:null,gain:null,audioBackend:null,audioStarting:false,audioReady:false,audioTimeOffset:0,audioRevision:0,audioDiagnostics:null,audioDiagnosticPeakMs:0,audioDiagnosticGapPeakMs:0
 };
 
 const wireColors=['#e65c44','#2f92c9','#7ba64e','#ad65b6','#e5a738','#4fa69b','#d94d83','#6f86d8','#d47737','#3f9c68'];
@@ -11,7 +11,8 @@ const patchControlKeys=['masterLevel','scopeTimeDiv','scopeWidth','scopeHeight',
 const undoStack=[];
 const templateStorageKey='lunetta-custom-templates-v6';
 const selectedTemplateStorageKey='lunetta-selected-template-v1';
-const canonicalTemplateNames=['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','4017-en-cadena','ByteBeat','Rungler'];
+const canonicalTemplateNames=['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','4017-en-cadena','Rungler'];
+const retiredDefaultTemplateSignatures=[['bytebeat','2026-08-26T15:00:00.000Z']];
 const moduleCatalog={
   '4051':{label:'CD4051 · MUX/DEMUX 8:1',shortLabel:'4051',defaults:{}},
   '4066':{label:'CD4066 · QUAD BILATERAL SWITCH',shortLabel:'4066',defaults:{}},
@@ -215,63 +216,27 @@ function defaultChained4017Template(){
   ];
   return {version:6,name:'4017-en-cadena',updatedAt:'2026-08-26T16:39:44.036Z',scopeTarget:'silence',scopeTargets:[],userCables,controls:{masterLevel:.58,scopeTimeDiv:.05,scopeWidth:900,scopeHeight:378},builder:{modules,nextModule:14}};
 }
-function defaultByteBeatTemplate(){
-  const modules=[
-    {id:'u1',type:'clock',x:45,y:70,params:{freq:1800,shape:.5,lfoMode:false}},
-    {id:'u2',type:'4040',x:330,y:65,params:{}},
-    {id:'u3',type:'xor',x:45,y:390,params:{}},
-    {id:'u4',type:'xor',x:300,y:390,params:{}},
-    {id:'u5',type:'and',x:555,y:390,params:{}},
-    {id:'u6',type:'xor',x:810,y:390,params:{}},
-    {id:'u7',type:'or',x:45,y:560,params:{}},
-    {id:'u8',type:'xor',x:300,y:560,params:{}},
-    {id:'u9',type:'not',x:555,y:560,params:{}},
-    {id:'u10',type:'and',x:810,y:560,params:{}},
-    {id:'u11',type:'xor',x:45,y:730,params:{}},
-    {id:'u12',type:'r2rDac',x:300,y:730,params:{}},
-    {id:'u13',type:'leds',x:45,y:980,params:{color:'green'}},
-    {id:'u14',type:'audioMixer',x:650,y:990,params:{gain1:.72,gain2:0,gain3:0,gain4:0,gain5:0,gain6:0}}
-  ];
-  const bitSources=[['u3.out',7,1],['u4.out',6,2],['u5.out',5,3],['u6.out',4,4],['u7.out',3,5],['u8.out',2,6],['u10.out',1,7],['u11.out',0,8]];
-  const userCables=[
-    ['u1.out','u2.clock'],
-    ['u2.q8','u3.a'],['u2.q10','u3.b'],
-    ['u2.q7','u4.a'],['u2.q9','u4.b'],
-    ['u2.q6','u5.a'],['u2.q8','u5.b'],
-    ['u2.q5','u6.a'],['u2.q7','u6.b'],
-    ['u2.q4','u7.a'],['u2.q9','u7.b'],
-    ['u2.q3','u8.a'],['u2.q6','u8.b'],
-    ['u2.q8','u9.in'],['u2.q2','u10.a'],['u9.out','u10.b'],
-    ['u2.q1','u11.a'],['u2.q5','u11.b'],
-    ...bitSources.flatMap(([source,bit,led])=>[[source,`u12.b${bit}`],[source,`u13.in${led}`]]),
-    ['u12.out','u14.in1']
-  ];
-  const scopeTargets=['u1.out','u2.q8','u3.out','u7.out','u11.out','u12.out'];
-  return {version:6,name:'ByteBeat',updatedAt:'2026-08-26T15:00:00.000Z',scopeTarget:'u12.out',scopeTargets,userCables,controls:{masterLevel:.48,scopeTimeDiv:.002,scopeWidth:680,scopeHeight:320},builder:{modules,nextModule:15}};
-}
 function defaultRunglerTemplate(){
   const modules=[
-    {id:'u1',type:'40106',x:45,y:70,params:{...moduleDefaults('40106'),osc1:127,osc2:83}},
+    {id:'u1',type:'40106',x:45,y:70,params:{...moduleDefaults('40106'),osc1:10,osc2:334}},
     {id:'u2',type:'xor',x:650,y:105,params:moduleDefaults('xor')},
     {id:'u3',type:'4015',x:45,y:440,params:moduleDefaults('4015')},
     {id:'u4',type:'r2rDac',x:470,y:450,params:moduleDefaults('r2rDac')},
     {id:'u5',type:'buffer',x:45,y:740,params:moduleDefaults('buffer')},
-    {id:'u6',type:'attenuator',x:550,y:760,params:{...moduleDefaults('attenuator'),gain1:.55,gain2:.38,gain3:0,gain4:0}},
-    {id:'u7',type:'leds',x:45,y:1070,params:{...moduleDefaults('leds'),color:'amber'}},
-    {id:'u8',type:'audioMixer',x:600,y:1080,params:{...moduleDefaults('audioMixer'),gain1:.55,gain2:.45,gain3:.25,gain4:.2,gain5:0,gain6:0}}
+    {id:'u6',type:'attenuator',x:586,y:695.2,params:{...moduleDefaults('attenuator'),gain1:.55,gain2:.38,gain3:0,gain4:0}},
+    {id:'u8',type:'audioMixer',x:534.4,y:1018.4,params:{...moduleDefaults('audioMixer'),gain1:.55,gain2:.24428623744419642,gain3:.25,gain4:.2,gain5:0,gain6:0}}
   ];
   const userCables=[
-    ['u1.osc1','u5.in1'],['u5.out1a','u3.clockA'],['u5.out1b','u3.clockB'],['u5.out1c','u8.in1'],
+    ['u1.osc1','u5.in1'],['u5.out1a','u3.clockA'],['u5.out1b','u3.clockB'],
     ['u1.osc2','u5.in2'],['u5.out2a','u2.a'],['u5.out2b','u8.in2'],
-    ['u3.qB4','u5.in3'],['u5.out3a','u2.b'],['u5.out3b','u4.b5'],['u5.out3c','u8.in3'],
+    ['u3.qB4','u5.in3'],['u5.out3a','u2.b'],['u5.out3b','u4.b5'],
     ['u2.out','u3.dataA'],['u3.qA4','u3.dataB'],['u3.qB2','u4.b7'],['u3.qB3','u4.b6'],
-    ['u4.out','u5.in4'],['u5.out4a','u6.in1'],['u5.out4b','u6.in2'],['u5.out4c','u8.in4'],['u6.out1','u1.cv1'],['u6.out2','u1.cv2'],
-    ...['A','B'].flatMap((register,registerIndex)=>Array.from({length:4},(_,index)=>[`u3.q${register}${index+1}`,`u7.in${registerIndex*4+index+1}`]))
+    ['u4.out','u5.in4'],['u5.out4a','u6.in1'],['u5.out4b','u6.in2'],['u6.out1','u1.cv1'],['u6.out2','u1.cv2']
   ];
   const scopeTargets=['u1.osc1','u1.osc2','u3.qB2','u3.qB3','u3.qB4','u4.out'];
-  return {version:6,name:'Rungler',updatedAt:'2026-08-25T00:00:00.000Z',scopeTarget:'u4.out',scopeTargets,userCables,controls:{masterLevel:.48,scopeTimeDiv:.002,scopeWidth:620,scopeHeight:300},builder:{modules,nextModule:9}};
+  return {version:6,name:'Rungler',updatedAt:'2026-08-28T23:19:11.401Z',scopeTarget:'u4.out',scopeTargets,userCables,controls:{masterLevel:.48,scopeTimeDiv:.002,scopeWidth:620,scopeHeight:300,scopeX:null,scopeY:null},builder:{modules,nextModule:9}};
 }
-function defaultTemplates(){return [defaultBaseTemplate(),...defaultLearningTemplates(),defaultMelodiesAndRhythmsTemplate(),defaultSabrosoTemplate(),defaultChained4017Template(),defaultByteBeatTemplate(),defaultRunglerTemplate()];}
+function defaultTemplates(){return [defaultBaseTemplate(),...defaultLearningTemplates(),defaultMelodiesAndRhythmsTemplate(),defaultSabrosoTemplate(),defaultChained4017Template(),defaultRunglerTemplate()];}
 function builderSnapshot(){return cloneData(builder);}
 function normalizedCanvasModules(snapshot){
   const boards=snapshot?.boards||[],legacy=boards.length>0;
@@ -635,9 +600,10 @@ function readSelectedTemplate(){try{return localStorage.getItem(selectedTemplate
 function rememberSelectedTemplate(name){try{name?localStorage.setItem(selectedTemplateStorageKey,name):localStorage.removeItem(selectedTemplateStorageKey);}catch{}}
 function isBaseTemplate(name){return String(name||'').trim().toLowerCase()==='base';}
 function isDefaultTemplate(name){const normalized=String(name||'').trim().toLowerCase();return canonicalTemplateNames.some(item=>item.toLowerCase()===normalized);}
+function isRetiredDefaultTemplate(template){const name=String(template?.name||'').trim().toLowerCase(),updatedAt=String(template?.updatedAt||'');return retiredDefaultTemplateSignatures.some(([retiredName,retiredDate])=>name===retiredName&&updatedAt===retiredDate);}
 function ensureDefaultTemplates(){
   try{
-    const customTemplates=readTemplates().filter(template=>!isDefaultTemplate(template.name));writeTemplates([...defaultTemplates(),...customTemplates]);
+    const customTemplates=readTemplates().filter(template=>!isDefaultTemplate(template.name)&&!isRetiredDefaultTemplate(template));writeTemplates([...defaultTemplates(),...customTemplates]);
   }catch{}
 }
 let templateDeleteCandidate=null;
@@ -774,7 +740,7 @@ function alignAudioTimeline(){
   if(!state.ctx)return;
   const time=simulationTime();state.audioTimeOffset=time-state.ctx.currentTime;visualOutputFrames.length=0;
   if(state.audioBackend==='worklet')postAudioMessage({type:'sync',timeOffset:state.audioTimeOffset,paused:state.simulationPaused,runtime:visualRuntimeAt(time)});
-  else syncSignalRuntime('visual','audio');
+  else{syncSignalRuntime('visual','audio');state.processor?.lunettaDiagnostics?.markDiscontinuity();}
 }
 function updateSimulationTransport(){
   $('#pauseSimBtn').disabled=state.simulationPaused;$('#continueSimBtn').disabled=!state.simulationPaused;
@@ -798,26 +764,31 @@ function formatAudioDiagnosticNumber(value){
   const number=Number(value)||0;if(number>=1000000)return (number/1000000).toFixed(1)+'M';if(number>=1000)return (number/1000).toFixed(1)+'k';return String(Math.round(number));
 }
 function updateAudioDiagnosticsPanel(){
-  const metrics=state.audioDiagnostics,engine=metrics?.engine||{},context=state.ctx,budget=Number(metrics?.budgetMs)||0,peakMs=Number(state.audioDiagnosticPeakMs)||0,peakLoad=budget?peakMs/budget*100:0;
+  const metrics=state.audioDiagnostics,engine=metrics?.engine||{},context=state.ctx,budget=Number(metrics?.budgetMs)||0,peakMs=Number(state.audioDiagnosticPeakMs)||0,peakLoad=budget?peakMs/budget*100:0,cadenceSamples=Number(metrics?.cadenceSamples)||0,lateCallbacks=Number(metrics?.lateCallbacks)||0,latePercent=Number(metrics?.lateCallbackPercent)||0,gapPeakMs=Number(state.audioDiagnosticGapPeakMs)||0,latencyMs=context?((Number(context.baseLatency)||0)+(Number(context.outputLatency)||0))*1000:0;
   let status='SIN AUDIO',tone='idle';
   if(state.audioStarting){status='INICIANDO';tone='pending';}
   else if(state.audio){
     if(state.simulationPaused){status='SIM PAUSADA';tone='idle';}
     else if(state.audioBackend==='worklet'&&!state.audioReady){status='ESPERANDO WORKLET';tone='pending';}
     else if(!metrics){status='MIDIENDO';tone='pending';}
-    else if(metrics.overBudgetBlocks>0||metrics.peakLoadPercent>=100||peakLoad>=100){status='PICO > BUDGET';tone='danger';}
+    else if(metrics.overBudgetBlocks>0||metrics.peakLoadPercent>=100||peakLoad>=100){status='RENDER > BUDGET';tone='danger';}
+    else if(latencyMs>0&&gapPeakMs>=latencyMs){status='CADENCIA EN RIESGO';tone='danger';}
     else if(metrics.peakLoadPercent>=70||peakLoad>=70){status='CARGA ALTA';tone='warning';}
+    else if(budget>0&&gapPeakMs>budget*2){status='CALLBACKS AGRUPADOS';tone='ok';}
     else{status='TIEMPO REAL OK';tone='ok';}
   }
   const host=$('.audio-diagnostics'),statusEl=$('#audioDiagStatus'),led=$('#audioDiagLed');if(host)host.dataset.tone=tone;if(statusEl)statusEl.textContent=status;if(led)led.className='audio-diag-led '+tone;
   const write=(selector,value)=>{const element=$(selector);if(element)element.textContent=value;};
   write('#audioDiagBackend',state.audioBackend?state.audioBackend.toUpperCase()+(state.audioReady?' · READY':''):'—');
-  const latency=context?((Number(context.baseLatency)||0)+(Number(context.outputLatency)||0))*1000:0;
-  write('#audioDiagDevice',context?Math.round(context.sampleRate/100)/10+' kHz · '+latency.toFixed(1)+' ms':'—');
+  write('#audioDiagDevice',context?Math.round(context.sampleRate/100)/10+' kHz · '+latencyMs.toFixed(1)+' ms':'—');
   write('#audioDiagBudget',metrics?metrics.quantumFrames+' fr · '+metrics.budgetMs.toFixed(2)+' ms':'—');
   write('#audioDiagRender',metrics?metrics.averageRenderMs.toFixed(3)+' / '+metrics.maxRenderMs.toFixed(3)+' ms':'—');
   write('#audioDiagPeak',metrics?peakMs.toFixed(3)+' ms · '+peakLoad.toFixed(1)+' %':'—');
   write('#audioDiagOverruns',metrics?metrics.overBudgetBlocks+' / '+metrics.blockCount+' · '+metrics.overBudgetPercent.toFixed(2)+' %':'—');
+  write('#audioDiagCadence',metrics&&cadenceSamples?metrics.averageCallbackGapMs.toFixed(3)+' / '+metrics.maxCallbackGapMs.toFixed(3)+' ms':metrics?'MIDIENDO':'—');
+  write('#audioDiagJitter',metrics&&cadenceSamples?metrics.averageJitterMs.toFixed(3)+' / '+metrics.maxJitterMs.toFixed(3)+' ms':metrics?'MIDIENDO':'—');
+  write('#audioDiagLate',metrics&&cadenceSamples?lateCallbacks+' / '+cadenceSamples+' · '+latePercent.toFixed(2)+' %':metrics?'MIDIENDO':'—');
+  write('#audioDiagGapPeak',metrics?gapPeakMs.toFixed(3)+' ms':'—');
   write('#audioDiagSolves',metrics?formatAudioDiagnosticNumber(engine.signalSolves)+' / '+formatAudioDiagnosticNumber(engine.driveComputes):'—');
   write('#audioDiagCache',metrics?formatAudioDiagnosticNumber(engine.eventCacheHits)+' / '+formatAudioDiagnosticNumber(engine.bridgeControlComputes):'—');
   write('#audioDiagFeedback',metrics?formatAudioDiagnosticNumber(engine.feedbackIterations)+' / '+formatAudioDiagnosticNumber(engine.unstableSolves):'—');
@@ -825,20 +796,20 @@ function updateAudioDiagnosticsPanel(){
 }
 function receiveAudioDiagnostics(metrics){
   if(!metrics||typeof metrics!=='object')return;
-  state.audioDiagnostics=metrics;state.audioDiagnosticPeakMs=Math.max(state.audioDiagnosticPeakMs,Number(metrics.maxRenderMs)||0);updateAudioDiagnosticsPanel();
+  state.audioDiagnostics=metrics;state.audioDiagnosticPeakMs=Math.max(state.audioDiagnosticPeakMs,Number(metrics.maxRenderMs)||0);state.audioDiagnosticGapPeakMs=Math.max(state.audioDiagnosticGapPeakMs,Number(metrics.maxCallbackGapMs)||0);updateAudioDiagnosticsPanel();
 }
 function resetAudioDiagnostics({notifyWorklet=true}={}){
-  state.audioDiagnostics=null;state.audioDiagnosticPeakMs=0;if(notifyWorklet)postAudioMessage({type:'resetDiagnostics'});updateAudioDiagnosticsPanel();
+  state.audioDiagnostics=null;state.audioDiagnosticPeakMs=0;state.audioDiagnosticGapPeakMs=0;if(notifyWorklet){if(state.audioBackend==='worklet')postAudioMessage({type:'resetDiagnostics'});else state.processor?.lunettaDiagnostics?.reset();}updateAudioDiagnosticsPanel();
 }
 function createLegacyAudioProcessor(){
   const proc=state.ctx.createScriptProcessor(1024,0,1),diagnostics=new AudioDiagnosticsAccumulator();signalEngine.performanceSnapshot({reset:true});
   proc.onaudioprocess=e=>{
-    const out=e.outputBuffer.getChannelData(0);if(state.simulationPaused){out.fill(0);return;}
+    const out=e.outputBuffer.getChannelData(0);if(state.simulationPaused){out.fill(0);diagnostics.markDiscontinuity();return;}
     const sr=e.outputBuffer.sampleRate,contextBase=Number.isFinite(e.playbackTime)?e.playbackTime:state.ctx.currentTime,base=contextBase+state.audioTimeOffset,startedAt=performance.now();
     withSignalContext('audio',()=>{for(let i=0;i<out.length;i++){ const t=base+i/sr; out[i]=audioBusSignal(t); }});
-    diagnostics.record(performance.now()-startedAt,out.length,sr);if(diagnostics.shouldReport())receiveAudioDiagnostics(diagnostics.snapshot(signalEngine.performanceSnapshot({reset:true}),{reset:true}));
+    diagnostics.record(performance.now()-startedAt,out.length,sr,startedAt);if(diagnostics.shouldReport())receiveAudioDiagnostics(diagnostics.snapshot(signalEngine.performanceSnapshot({reset:true}),{reset:true}));
   };
-  proc.connect(state.gain);state.processor=proc;state.audioBackend='legacy';alignAudioTimeline();return proc;
+  proc.lunettaDiagnostics=diagnostics;proc.connect(state.gain);state.processor=proc;state.audioBackend='legacy';alignAudioTimeline();return proc;
 }
 async function startAudio(){
   if(state.audioStarting)return;state.audioStarting=true;updateAudioBtn();
@@ -848,7 +819,7 @@ async function startAudio(){
     resetAudioDiagnostics({notifyWorklet:false});state.ctx=new AC();state.gain=state.ctx.createGain();state.gain.gain.value=.22*Math.max(0,Math.min(1,Number(state.masterLevel)||0));state.gain.connect(state.ctx.destination);let fallbackReason='';
     try{
       if(!state.ctx.audioWorklet||typeof AudioWorkletNode==='undefined')throw new Error('AudioWorklet no está disponible en este origen');
-      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=6');
+      await state.ctx.audioWorklet.addModule('lunetta-audio-worklet.js?v=7');
       const processor=new AudioWorkletNode(state.ctx,'lunetta-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
       processor.connect(state.gain);processor.port.onmessage=event=>{if(event.data?.type==='ready'){state.audioReady=true;updateAudioBtn();}else if(event.data?.type==='diagnostics')receiveAudioDiagnostics(event.data.metrics);else if(event.data?.type==='error'){state.audioReady=false;updateAudioDiagnosticsPanel();announce(`Error en AudioWorklet: ${event.data.message}.`);}};
       state.processor=processor;state.audioBackend='worklet';state.audioReady=false;
@@ -1102,7 +1073,7 @@ function bindInteractiveElements(root=document){
 }
 
 $('#audioBtn').addEventListener('click',()=>state.audio?stopAudio():startAudio());
-$('#resetAudioDiagBtn').addEventListener('click',()=>{resetAudioDiagnostics();announce('Pico y ventana de diagnóstico de audio reiniciados.');});
+$('#resetAudioDiagBtn').addEventListener('click',()=>{resetAudioDiagnostics();announce('Picos y ventana de diagnóstico de audio reiniciados.');});
 $('#pauseSimBtn').addEventListener('click',pauseSimulation);$('#continueSimBtn').addEventListener('click',continueSimulation);$('#resetSimBtn').addEventListener('click',()=>resetSimulation());
 $('#resetBtn').addEventListener('click',()=>resetLab());
 $('#undoBtn').addEventListener('click',undo);

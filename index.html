@@ -61,12 +61,16 @@
           <span>RENDER AVG / MAX</span><b id="audioDiagRender">—</b>
           <span>PEAK HOLD</span><b id="audioDiagPeak">—</b>
           <span>OVER BUDGET</span><b id="audioDiagOverruns">—</b>
+          <span>CALL GAP AVG / MAX</span><b id="audioDiagCadence">—</b>
+          <span>JITTER AVG / MAX</span><b id="audioDiagJitter">—</b>
+          <span>GAPS &gt; QUANTUM</span><b id="audioDiagLate">—</b>
+          <span>GAP PEAK HOLD</span><b id="audioDiagGapPeak">—</b>
           <span>SOLVES / DRIVES</span><b id="audioDiagSolves">—</b>
           <span>CACHE / BRIDGES</span><b id="audioDiagCache">—</b>
           <span>FEEDBACK / INEST.</span><b id="audioDiagFeedback">—</b>
         </div>
-        <button id="resetAudioDiagBtn" class="btn block" type="button" disabled>REINICIAR PICO</button>
-        <div class="hint audio-diag-hint">Ventana de 1 s. Una carga pico ≥100 % indica que el render superó el presupuesto temporal del bloque.</div>
+        <button id="resetAudioDiagBtn" class="btn block" type="button" disabled>REINICIAR PICOS</button>
+        <div class="hint audio-diag-hint">Ventana de 1 s. RENDER mide cálculo interno. CALL GAP y JITTER muestran la cadencia observada; varios quantums pueden llegar agrupados sin implicar un underrun.</div>
       </div>
 
       <div class="side-section compact template-panel">
@@ -124,7 +128,7 @@
   </div>
 
   <script src="signal-engine.js?v=13"></script>
-  <script src="audio-renderer.js?v=4"></script>
-  <script src="app.js?v=56"></script>
+  <script src="audio-renderer.js?v=5"></script>
+  <script src="app.js?v=57"></script>
 </body>
 </html>

@@ -660,7 +660,7 @@ test('El patch Rungler realimenta dos osciladores y produce un CV escalonado rep
   const template=createRunglerTemplate(),cached=createModel(template.builder.modules,{eventCaching:true}),fresh=createModel(template.builder.modules,{eventCaching:false});connectAll(cached,template.userCables);connectAll(fresh,template.userCables);
   const levels=new Set();
   for(let sample=0;sample<=1000;sample++){
-    const time=sample/2000,cachedValue=cached.signal('u4.out',time),freshValue=fresh.signal('u4.out',time);assertEquivalentSignal(cachedValue,freshValue,`Rungler DAC @ ${sample}`);
+    const time=sample/200,cachedValue=cached.signal('u4.out',time),freshValue=fresh.signal('u4.out',time);assertEquivalentSignal(cachedValue,freshValue,`Rungler DAC @ ${sample}`);
     levels.add(Number(cachedValue.toFixed(6)));
   }
   assert.ok(levels.size>=4,`El Rungler debe recorrer varios escalones de CV, recibió ${[...levels]}`);
@@ -689,6 +689,20 @@ test('La resolución conjunta memoriza predicciones sin alterar las seis señale
   }
   assert.ok(memoized.engine.performanceSnapshot().predictionCacheHits>0,'Las dependencias compartidas deben reutilizar predicciones dentro del batch');
   assert.ok(memoizedNetworkWalks<referenceNetworkWalks,`La memoización debe reducir recorridos de red (${memoizedNetworkWalks} vs ${referenceNetworkWalks})`);
+});
+
+test('El audio del Rungler conserva exactamente sus muestras al acelerar OSC1',()=>{
+  const template=createRunglerTemplate(),sampleRate=44100,frames=8192,quantum=128;
+  for(const clockFrequency of [10,40,127,334]){
+    const modules=structuredClone(template.builder.modules),oscillator=modules.find(module=>module.id==='u1');oscillator.params.osc1=clockFrequency;oscillator.params.osc2=334;
+    const optimized=createAudioRenderer(modules,template.userCables),reference=createAudioRenderer(modules,template.userCables),actual=new Float32Array(frames),expected=new Float32Array(frames);
+    for(let offset=0;offset<frames;offset+=quantum){
+      optimized.renderBlock(actual.subarray(offset,offset+quantum),offset/sampleRate,sampleRate);
+      reference.engine.withContext('audio',()=>{for(let index=offset;index<offset+quantum;index++)expected[index]=reference.engine.signal('u8.out',index/sampleRate);});
+    }
+    const mismatch=actual.findIndex((value,index)=>value!==expected[index]);assert.equal(mismatch,-1,`OSC1 ${clockFrequency} Hz difiere en la muestra ${mismatch}`);
+    const performance=optimized.performanceSnapshot();assert.equal(performance.unstableSolves,0,`OSC1 ${clockFrequency} Hz no debe volver inestable el feedback`);
+  }
 });
 
 test('CD4017 cuenta flancos, inhibe en HIGH, resetea en HIGH y genera Carry Out',()=>{
@@ -1067,24 +1081,32 @@ test('AudioRenderer conserva gate, trigger y CV rápido a través de bloques con
 });
 
 test('La telemetría de audio agrega carga, picos y bloques excedidos sin medir por muestra',()=>{
-  const {AudioDiagnosticsAccumulator}=createAudioRendererApi(),diagnostics=new AudioDiagnosticsAccumulator();
-  assert.equal(diagnostics.record(1,128,48000),true);assert.equal(diagnostics.record(3,128,48000),true);assert.equal(diagnostics.shouldReport(),false);
+  const {AudioDiagnosticsAccumulator}=createAudioRendererApi(),diagnostics=new AudioDiagnosticsAccumulator(),budget=128/48000*1000;
+  assert.equal(diagnostics.record(1,128,48000,0),true);assert.equal(diagnostics.record(3,128,48000,budget),true);assert.equal(diagnostics.record(2,128,48000,budget+4),true);assert.equal(diagnostics.shouldReport(),false);
   const metrics=diagnostics.snapshot({signalSolves:25,eventCacheHits:400,feedbackIterations:3},{reset:true});
-  assert.equal(metrics.blockCount,2);assert.equal(metrics.quantumFrames,128);assert.equal(metrics.sampleRate,48000);assert.ok(Math.abs(metrics.budgetMs-8/3)<1e-12);
-  assert.equal(metrics.averageRenderMs,2);assert.equal(metrics.maxRenderMs,3);assert.equal(metrics.overBudgetBlocks,1);assert.equal(metrics.overBudgetPercent,50);assert.equal(metrics.engine.eventCacheHits,400);
+  assert.equal(metrics.blockCount,3);assert.equal(metrics.quantumFrames,128);assert.equal(metrics.sampleRate,48000);assert.ok(Math.abs(metrics.budgetMs-8/3)<1e-12);
+  assert.equal(metrics.averageRenderMs,2);assert.equal(metrics.maxRenderMs,3);assert.equal(metrics.overBudgetBlocks,1);assert.ok(Math.abs(metrics.overBudgetPercent-100/3)<1e-12);assert.equal(metrics.engine.eventCacheHits,400);
+  assert.equal(metrics.cadenceSamples,2);assert.ok(Math.abs(metrics.averageCallbackGapMs-10/3)<1e-12);assert.ok(Math.abs(metrics.maxCallbackGapMs-4)<1e-12);assert.ok(Math.abs(metrics.averageJitterMs-2/3)<1e-12);assert.ok(Math.abs(metrics.maxJitterMs-4/3)<1e-12);
+  assert.ok(Math.abs(metrics.maxLateMs-4/3)<1e-12);assert.ok(Math.abs(metrics.lateToleranceMs-2/3)<1e-12);assert.equal(metrics.lateCallbacks,1);assert.equal(metrics.lateCallbackPercent,50);
   assert.equal(diagnostics.snapshot().blockCount,0,'Reiniciar una ventana no debe conservar contadores anteriores');
+  diagnostics.record(1,128,48000,budget*2+4);const continued=diagnostics.snapshot();assert.equal(continued.cadenceSamples,1,'El reporte por ventana debe conservar la referencia temporal del callback anterior');assert.ok(Math.abs(continued.averageCallbackGapMs-budget)<1e-12);
+  diagnostics.markDiscontinuity();diagnostics.record(1,128,48000,100);assert.equal(diagnostics.snapshot().cadenceSamples,1,'Pausa o sincronización debe excluir el primer callback posterior');
 });
 
 test('AudioWorklet reporta diagnóstico agregado y ScriptProcessor queda como fallback',()=>{
   assert.match(audioWorkletSource,/registerProcessor\('lunetta-audio',LunettaAudioProcessor\)/);
-  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=13'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js?v=4'"));
-  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=6')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
+  assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=13'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js?v=5'"));
+  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=7')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
   assert.ok(appSource.includes('createLegacyAudioProcessor()'),'La transición debe conservar fallback para orígenes sin AudioWorklet');
   assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime:visualRuntimeAt(time)'),'El Worklet debe iniciar con el runtime visual sincronizado');
   for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),'Falta manejar '+message+' en el Worklet');
   assert.ok(audioWorkletSource.includes('this.diagnostics.shouldReport()')&&audioWorkletSource.includes("type:'diagnostics'"),'El Worklet debe agrupar y reportar una ventana, no enviar un mensaje por bloque');
+  assert.ok(audioWorkletSource.includes('output.length,sampleRate,startedAt'),'La cadencia debe usar el instante de entrada a process(), separado del tiempo de render');
+  assert.ok(audioWorkletSource.includes('this.diagnostics.markDiscontinuity()'),'Pausa y sincronización deben excluir huecos intencionales');
+  assert.ok(appSource.includes('out.length,sr,startedAt'),'El fallback legacy debe medir la misma cadencia');
+  assert.ok(appSource.includes('state.audioDiagnosticGapPeakMs=Math.max'),'El gap máximo debe conservarse entre ventanas');assert.ok(appSource.includes('state.audioDiagnosticGapPeakMs=0'),'Reiniciar diagnóstico debe limpiar el pico de cadencia');
   assert.ok(audioWorkletSource.includes("message.type==='resetDiagnostics'"));
-  for(const id of ['audioDiagStatus','audioDiagBackend','audioDiagDevice','audioDiagBudget','audioDiagRender','audioDiagPeak','audioDiagOverruns','audioDiagSolves','audioDiagCache','audioDiagFeedback','resetAudioDiagBtn'])assert.ok(indexSource.includes('id="'+id+'"'),'Falta el indicador '+id);
+  for(const id of ['audioDiagStatus','audioDiagBackend','audioDiagDevice','audioDiagBudget','audioDiagRender','audioDiagPeak','audioDiagOverruns','audioDiagCadence','audioDiagJitter','audioDiagLate','audioDiagGapPeak','audioDiagSolves','audioDiagCache','audioDiagFeedback','resetAudioDiagBtn'])assert.ok(indexSource.includes('id="'+id+'"'),'Falta el indicador '+id);
   assert.ok(appSource.includes('updateUndoButton();updateAudioBtn();animate()'),'El diagnóstico del botón debe inicializarse antes de reproducir');
 });
 
@@ -1146,9 +1168,9 @@ test('El arranque restaura el último template seleccionado y usa base como fall
   assert.ok(appSource.includes('ensureDefaultTemplates();loadStartupTemplate()'),'La siembra debe ocurrir antes de restaurar el template seleccionado');
 });
 
-test('La biblioteca default contiene nueve patches educativos progresivos más Rungler',()=>{
+test('La biblioteca default contiene ocho patches educativos progresivos más Rungler',()=>{
   const templates=createCanonicalTemplates(),names=templates.map(template=>template.name);
-  assert.deepEqual(names,['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','4017-en-cadena','ByteBeat','Rungler']);
+  assert.deepEqual(names,['base','01 · Primer pulso','02 · Divisiones binarias','03 · Secuenciador de gates','04 · Selector CD4051','05 · Matriz de ritmos','melodias 5ta y ritmitos','sabroso','4017-en-cadena','Rungler']);
   for(const template of templates){
     const model=createModel(template.builder.modules),occupied=new Set();
     for(const [from,to] of template.userCables){
@@ -1214,31 +1236,20 @@ test('4017-en-cadena alterna ambos contadores mediante Clock Enable y resets cru
   assert.equal(template.userCables.length,23);assert.equal(template.scopeTarget,'silence');assert.equal(template.builder.nextModule,14);
 });
 
-test('ByteBeat transforma diez bits de tiempo en un byte lógico audible',()=>{
-  const template=createCanonicalTemplates().find(item=>item.name==='ByteBeat'),types=template.builder.modules.map(module=>module.type);
-  assert.equal(types.filter(type=>type==='xor').length,5);assert.equal(types.filter(type=>type==='and').length,2);
-  for(const type of ['clock','4040','or','not','r2rDac','leds','audioMixer'])assert.ok(types.includes(type),`Falta ${type} en ByteBeat`);
-  const expectedExpressions=[
-    ['u2.q8','u3.a'],['u2.q10','u3.b'],['u2.q7','u4.a'],['u2.q9','u4.b'],
-    ['u2.q6','u5.a'],['u2.q8','u5.b'],['u2.q5','u6.a'],['u2.q7','u6.b'],
-    ['u2.q4','u7.a'],['u2.q9','u7.b'],['u2.q3','u8.a'],['u2.q6','u8.b'],
-    ['u2.q8','u9.in'],['u2.q2','u10.a'],['u9.out','u10.b'],['u2.q1','u11.a'],['u2.q5','u11.b']
-  ];
-  for(const route of expectedExpressions)assert.ok(template.userCables.some(cable=>cable[0]===route[0]&&cable[1]===route[1]),`Falta la expresión ${route.join(' → ')}`);
-  const bitSources=['u11.out','u10.out','u8.out','u7.out','u6.out','u5.out','u4.out','u3.out'];
-  for(let bit=0;bit<8;bit++){
-    assert.ok(template.userCables.some(cable=>cable[0]===bitSources[bit]&&cable[1]===`u12.b${bit}`),`Falta B${bit} del DAC`);
-    assert.ok(template.userCables.some(cable=>cable[0]===bitSources[bit]&&cable[1]===`u13.in${8-bit}`),`Falta B${bit} en el monitor LED`);
-  }
-  const model=createModel(template.builder.modules);connectAll(model,template.userCables);const codes=new Set();
-  for(let step=0;step<1024;step++){const value=model.signal('u12.out',(step+.75)/1800);assert.ok(typeof value==='number'&&value>=0&&value<=1,`Código inválido en t=${step}: ${value}`);codes.add(Math.round(value*255));}
-  assert.ok(codes.size>=128,`El algoritmo debe producir una paleta amplia de bytes, recibió ${codes.size}`);
-  assert.equal(template.userCables.length,35);assert.equal(template.scopeTarget,'u12.out');assert.equal(template.builder.nextModule,15);
-});
-
 test('Rungler conserva su registro encadenado y feedback CV como ejemplo más complejo',()=>{
-  const template=createRunglerTemplate(),types=template.builder.modules.map(module=>module.type);
-  for(const type of ['40106','xor','4015','r2rDac','buffer','attenuator','leds','audioMixer'])assert.ok(types.includes(type),`Falta ${type} en Rungler`);
+  const template=createRunglerTemplate(),types=template.builder.modules.map(module=>module.type),oscillator=template.builder.modules.find(module=>module.id==='u1');
+  const expectedCables=[
+    ['u1.osc1','u5.in1'],['u5.out1a','u3.clockA'],['u5.out1b','u3.clockB'],
+    ['u1.osc2','u5.in2'],['u5.out2a','u2.a'],['u5.out2b','u8.in2'],
+    ['u3.qB4','u5.in3'],['u5.out3a','u2.b'],['u5.out3b','u4.b5'],
+    ['u2.out','u3.dataA'],['u3.qA4','u3.dataB'],['u3.qB2','u4.b7'],['u3.qB3','u4.b6'],
+    ['u4.out','u5.in4'],['u5.out4a','u6.in1'],['u5.out4b','u6.in2'],
+    ['u6.out1','u1.cv1'],['u6.out2','u1.cv2']
+  ];
+  for(const type of ['40106','xor','4015','r2rDac','buffer','attenuator','audioMixer'])assert.ok(types.includes(type),`Falta ${type} en Rungler`);
+  assert.ok(!types.includes('leds'),'El patch modificado no debe reintroducir el monitor LED eliminado');
+  assert.equal(oscillator.params.osc1,10);assert.equal(oscillator.params.osc2,334,'El default debe separar un clock lento de la voz de audio');
+  assert.deepEqual(template.userCables,expectedCables,'El Rungler default debe conservar exactamente las conexiones del patch de referencia');
   assert.ok(template.userCables.some(cable=>cable[0]==='u3.qA4'&&cable[1]==='u3.dataB'),'Las dos mitades del 4015 deben estar encadenadas');
   assert.ok(template.userCables.some(cable=>cable[0]==='u3.qB4'&&cable[1]==='u5.in3'),'El último bit debe volver al XOR mediante el buffer');
   assert.ok(template.userCables.some(cable=>cable[0]==='u6.out1'&&cable[1]==='u1.cv1')&&template.userCables.some(cable=>cable[0]==='u6.out2'&&cable[1]==='u1.cv2'),'El DAC debe realimentar ambos osciladores con niveles independientes');
@@ -1330,7 +1341,9 @@ test('Templates se exportan en JSON versionado y se importan sin sobrescribir no
 test('Todos los templates default son canónicos y obligan a Guardar como',()=>{
   assert.ok(appSource.includes("const canonicalTemplateNames=['base','01 · Primer pulso'"));
   assert.ok(appSource.includes('function isDefaultTemplate(name)'));
-  assert.ok(appSource.includes('readTemplates().filter(template=>!isDefaultTemplate(template.name))'),'La siembra debe reemplazar defaults alterados y conservar sólo templates propios');
+  assert.ok(appSource.includes("const retiredDefaultTemplateSignatures=[['bytebeat','2026-08-26T15:00:00.000Z']]"),'La migración debe identificar solamente el antiguo ByteBeat canónico');
+  assert.ok(appSource.includes('function isRetiredDefaultTemplate(template)'),'Los defaults retirados deben distinguirse por nombre y fecha');
+  assert.ok(appSource.includes('readTemplates().filter(template=>!isDefaultTemplate(template.name)&&!isRetiredDefaultTemplate(template))'),'La siembra debe reemplazar defaults alterados, retirar ByteBeat histórico y conservar templates propios');
   assert.ok(appSource.includes('writeTemplates([...defaultTemplates(),...customTemplates])'),'La biblioteca canónica debe conservar su orden');
   assert.ok(appSource.includes('if(isDefaultTemplate(name)){announce(`“${name}” es un template default de solo lectura.'),'Guardar cambios debe rechazar cualquier default');
   assert.ok(appSource.includes('if(isDefaultTemplate(name)){announce(`El nombre “${name}” está reservado'),'Guardar como no debe sobrescribir un default');
