@@ -31,7 +31,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Todos los módulos agregados son movibles, eliminables y conectables.
 - Encabezados de movimiento uniformes, angostos y coloreados según el tipo de módulo.
 - Template inicial `base` usado como fallback de arranque y protegido como solo lectura: contiene Variable Clock, CD4040 y Audio Mixer sobre la primera protoboard decorativa.
-- Biblioteca canónica de diez patches educativos, desde `01 · Primer pulso` hasta `Rungler`, todos protegidos como solo lectura.
+- Biblioteca canónica de diez templates: `base` y nueve patches educativos desde `01 · Primer pulso` hasta `Rungler`, todos protegidos como solo lectura.
 - Templates propios V6 persistentes con módulos, posiciones globales, controles, cables, posición/tamaño/escala del analizador y señales observadas.
 - Gestión de templates con `GUARDAR CAMBIOS`, `GUARDAR COMO`, carga y eliminación confirmada en dos pasos. Los templates propios son editables y eliminables; cualquier default obliga a guardar con otro nombre y no puede borrarse.
 - Exportación del template seleccionado a un JSON versionado e importación de uno o varios templates. Los duplicados reciben el sufijo `(importado)` y la biblioteca canónica nunca se sobrescribe.
@@ -51,7 +51,7 @@ Simulador web interactivo inspirado en sintes Lunetta y prototipado sobre breadb
 - Clocks y osciladores con fase persistente al cambiar frecuencia, rango o CV; CD4040, CD4015 y CD4017 accionados por flancos.
 - Analizador lógico flotante, arrastrable y redimensionable de hasta seis señales, con `TIME/DIV` entre 0,5 y 200 ms, muestreo adaptativo, trazas independientes y limpieza individual o total.
 - Audio Web Audio generado desde las señales digitales mediante `AudioWorklet`, con fallback de compatibilidad para navegadores antiguos.
-- Diagnóstico de audio en ventanas de un segundo: backend, sample rate, latencia, quantum, presupuesto, carga media/máxima, pico retenido, bloques excedidos y actividad interna del motor.
+- Diagnóstico de audio en ventanas de un segundo: backend, sample rate, latencia, quantum, presupuesto, carga media/máxima, picos retenidos, bloques excedidos, cadencia/jitter de callbacks, actividad interna del motor y checkpoints visuales.
 
 ## Modelo educativo del CD4040
 
@@ -207,9 +207,12 @@ El modelo tiene pruebas automáticas para redes bidireccionales, `Z/X`, pulls, m
 ```bash
 node --check signal-engine.js
 node --check audio-renderer.js
+node --check lunetta-audio-worklet.js
 node --check app.js
 node --test tests/module-model.test.mjs
 ```
+
+La arquitectura detallada, las decisiones del modelo, el formato de templates, el checklist manual y los invariantes para futuras modificaciones se mantienen en [`agent.md`](agent.md).
 
 ## Alcance de V1
 No es un simulador SPICE ni modela tensiones, tiempos de propagación, Schmitt thresholds o redes RC físicamente. El CV es un control digital unipolar normalizado: modula cada frecuencia entre 0,25× y 2× y no pretende ser 1 V/oct. Las protoboards son solamente una referencia visual repetida en el fondo y sus agujeros no modelan continuidad eléctrica. Es un simulador lógico-musical pensado para probar patches e interacción antes de profundizar el modelo eléctrico.
