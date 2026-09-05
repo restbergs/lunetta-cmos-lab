@@ -1096,18 +1096,36 @@ test('La telemetría de audio agrega carga, picos y bloques excedidos sin medir 
 test('AudioWorklet reporta diagnóstico agregado y ScriptProcessor queda como fallback',()=>{
   assert.match(audioWorkletSource,/registerProcessor\('lunetta-audio',LunettaAudioProcessor\)/);
   assert.ok(audioWorkletSource.includes("import './signal-engine.js?v=13'"));assert.ok(audioWorkletSource.includes("import './audio-renderer.js?v=5'"));
-  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=7')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
+  assert.ok(appSource.includes("audioWorklet.addModule('lunetta-audio-worklet.js?v=8')"));assert.ok(appSource.includes("state.audioBackend='worklet'"));
   assert.ok(appSource.includes('createLegacyAudioProcessor()'),'La transición debe conservar fallback para orígenes sin AudioWorklet');
-  assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime:visualRuntimeAt(time)'),'El Worklet debe iniciar con el runtime visual sincronizado');
-  for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),'Falta manejar '+message+' en el Worklet');
+  assert.ok(appSource.includes("type:'sync'"));assert.ok(appSource.includes('runtime=visualRuntimeAt(time)')&&appSource.includes('runtime,visualCheckpointsEnabled'),'El Worklet debe iniciar con el runtime visual sincronizado');
+  for(const message of ["message.type==='patch'","message.type==='params'","message.type==='momentary'","message.type==='clearMomentary'","message.type==='visualCheckpoints'","message.type==='sync'","message.type==='pause'"])assert.ok(audioWorkletSource.includes(message),'Falta manejar '+message+' en el Worklet');
   assert.ok(audioWorkletSource.includes('this.diagnostics.shouldReport()')&&audioWorkletSource.includes("type:'diagnostics'"),'El Worklet debe agrupar y reportar una ventana, no enviar un mensaje por bloque');
   assert.ok(audioWorkletSource.includes('output.length,sampleRate,startedAt'),'La cadencia debe usar el instante de entrada a process(), separado del tiempo de render');
   assert.ok(audioWorkletSource.includes('this.diagnostics.markDiscontinuity()'),'Pausa y sincronización deben excluir huecos intencionales');
   assert.ok(appSource.includes('out.length,sr,startedAt'),'El fallback legacy debe medir la misma cadencia');
   assert.ok(appSource.includes('state.audioDiagnosticGapPeakMs=Math.max'),'El gap máximo debe conservarse entre ventanas');assert.ok(appSource.includes('state.audioDiagnosticGapPeakMs=0'),'Reiniciar diagnóstico debe limpiar el pico de cadencia');
   assert.ok(audioWorkletSource.includes("message.type==='resetDiagnostics'"));
-  for(const id of ['audioDiagStatus','audioDiagBackend','audioDiagDevice','audioDiagBudget','audioDiagRender','audioDiagPeak','audioDiagOverruns','audioDiagCadence','audioDiagJitter','audioDiagLate','audioDiagGapPeak','audioDiagSolves','audioDiagCache','audioDiagFeedback','resetAudioDiagBtn'])assert.ok(indexSource.includes('id="'+id+'"'),'Falta el indicador '+id);
+  assert.ok(audioWorkletSource.includes("type:'visualRuntime'")&&audioWorkletSource.includes('runtime:this.renderer.exportRuntime()'),'El Worklet debe publicar checkpoints del runtime, no volver a resolver todos los jacks');
+  assert.ok(appSource.includes('function receiveAudioVisualRuntime(message)')&&appSource.includes("if(frame.runtime){importSignalRuntime(frame.runtime,'visual')"),'El hilo principal debe importar el checkpoint de audio al presentarlo en el contexto visual');
+  assert.ok(appSource.includes("if(state.audio&&state.audioBackend==='worklet'){applyQueuedVisualOutputFrame(now);return;}"),'La animación visible no debe volver a simular el patch mientras corre el Worklet');
+  for(const id of ['audioDiagStatus','audioDiagBackend','audioDiagDevice','audioDiagBudget','audioDiagRender','audioDiagPeak','audioDiagOverruns','audioDiagCadence','audioDiagJitter','audioDiagLate','audioDiagGapPeak','audioDiagSolves','audioDiagCache','audioDiagVisual','audioDiagFeedback','resetAudioDiagBtn'])assert.ok(indexSource.includes('id="'+id+'"'),'Falta el indicador '+id);
   assert.ok(appSource.includes('updateUndoButton();updateAudioBtn();syncResponsiveLayout();animate()'),'El diagnóstico y el layout responsive deben inicializarse antes de reproducir');
+});
+
+test('Los checkpoints de audio actualizan los 47 puertos visuales sin reproducir de nuevo todos los flancos',()=>{
+  const template=createCanonicalTemplates().find(item=>item.name==='melodias 5ta y ritmitos'),renderer=createAudioRenderer(template.builder.modules,template.userCables),visual=createModel(template.builder.modules,{eventCaching:true}),output=new Float32Array(128),results=[];
+  connectAll(visual,template.userCables);
+  const targets=[...visual.engine.ports.entries()].filter(([,info])=>info.direction==='output'||info.direction==='io').map(([id])=>id),mixerIndex=targets.indexOf('u3.out'),sampleRate=48000;
+  let nextCheckpoint=0,checkpoints=0;
+  for(let offset=0;offset<sampleRate;offset+=output.length){
+    const start=offset/sampleRate,end=(offset+output.length-1)/sampleRate;renderer.renderBlock(output,start,sampleRate);
+    if(end+1e-12<nextCheckpoint)continue;
+    visual.engine.importRuntime(renderer.exportRuntime(),'visual');visual.engine.withContext('visual',()=>visual.engine.signalIntervals(targets,end,results));
+    assert.ok(Math.abs(results[mixerIndex].value-output.at(-1))<1e-6,`El checkpoint ${checkpoints} debe coincidir con la última muestra audible`);
+    checkpoints++;nextCheckpoint+=1/20;
+  }
+  const stats=visual.engine.performanceSnapshot();assert.equal(checkpoints,20);assert.equal(targets.length,47);assert.ok(stats.signalSolves<checkpoints*targets.length*2,`El visual debe resolver desde snapshots sin replay masivo: ${stats.signalSolves} solves`);assert.equal(stats.unstableSolves,0);
 });
 
 test('Clock, 4093 y 40106 alternan de forma reversible entre AUDIO y LFO',()=>{
